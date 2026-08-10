@@ -1,0 +1,25 @@
+# Пример конфига nginx как reverse proxy перед Node-приложением.
+# Скопировать на сервере в /etc/nginx/sites-available/labexam, поправить домен,
+# затем: ln -s /etc/nginx/sites-available/labexam /etc/nginx/sites-enabled/
+#
+# HTTPS-блок (server { listen 443 ssl; ... }) сюда добавит сам certbot
+# командой `certbot --nginx` — руками его прописывать не нужно.
+
+server {
+    listen 80;
+    server_name your-domain.ru www.your-domain.ru;
+
+    client_max_body_size 55m; # чуть больше лимита загрузки файлов на бэкенде (50 МБ)
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection 'upgrade';
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache_bypass $http_upgrade;
+    }
+}

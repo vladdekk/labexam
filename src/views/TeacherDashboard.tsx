@@ -1,8 +1,55 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { CheckIcon, Clock, Sliders, Sparkles, User } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 
+interface StudentUpload {
+  id: string;
+  category: string;
+  title: string;
+  originalName: string;
+  size: number;
+  uploadedAt: string;
+}
+
+const UPLOAD_CATEGORY_LABEL: Record<string, string> = { note: 'Конспект', homework: 'Домашняя работа' };
+
+function formatUploadSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+}
+
+function formatUploadDate(iso: string): string {
+  return new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
 export const TeacherDashboard: React.FC = () => {
+  // Загрузки ученика (конспекты/домашка) — подгружаются точечно по клику на "Файлы",
+  // а не разом для всех, чтобы не делать N запросов при каждой отрисовке списка.
+  const [expandedUploads, setExpandedUploads] = useState<Record<string, StudentUpload[]>>({});
+  const [loadingUploadsFor, setLoadingUploadsFor] = useState<string | null>(null);
+
+  const toggleStudentUploads = async (studentId: string) => {
+    if (studentId in expandedUploads) {
+      setExpandedUploads(prev => {
+        const next = { ...prev };
+        delete next[studentId];
+        return next;
+      });
+      return;
+    }
+
+    setLoadingUploadsFor(studentId);
+    try {
+      const res = await fetch(`/api/students/${studentId}/uploads`, { credentials: 'include' });
+      if (res.ok) {
+        const data = await res.json();
+        setExpandedUploads(prev => ({ ...prev, [studentId]: data.uploads || [] }));
+      }
+    } finally {
+      setLoadingUploadsFor(null);
+    }
+  };
+
   const {
     tasksList,
     students,
@@ -200,6 +247,13 @@ export const TeacherDashboard: React.FC = () => {
                                     Пароль ↻
                                   </button>
                                   <button
+                                    onClick={() => toggleStudentUploads(student.id)}
+                                    className="p-1 px-2 border hover:bg-slate-100 text-slate-600 font-bold text-[9.5px] rounded-lg transition"
+                                    title="Конспекты и домашние работы ученика"
+                                  >
+                                    {loadingUploadsFor === student.id ? '...' : `Файлы${student.id in expandedUploads ? ` (${expandedUploads[student.id].length})` : ''}`}
+                                  </button>
+                                  <button
                                     onClick={() => handleRemoveStudent(student.id)}
                                     className="p-1 text-slate-400 hover:text-rose-500 font-sans text-xs ml-1 font-bold"
                                   >
@@ -207,6 +261,33 @@ export const TeacherDashboard: React.FC = () => {
                                   </button>
                                 </div>
                               </div>
+                              {student.id in expandedUploads && (
+                                <div className="space-y-1.5 border-t border-slate-100 pt-2">
+                                  {expandedUploads[student.id].length === 0 ? (
+                                    <p className="text-[10px] text-slate-400">Ученик пока ничего не загрузил</p>
+                                  ) : (
+                                    expandedUploads[student.id].map(u => (
+                                      <div key={u.id} className="flex items-center justify-between gap-2 bg-white border border-slate-100 rounded-lg px-2.5 py-1.5">
+                                        <div className="min-w-0 flex items-center gap-1.5">
+                                          <span className="px-1.5 py-0.5 bg-slate-100 text-slate-600 text-[9px] font-bold rounded uppercase shrink-0">
+                                            {UPLOAD_CATEGORY_LABEL[u.category] || u.category}
+                                          </span>
+                                          <span className="text-[10.5px] font-semibold text-slate-800 truncate">{u.title}</span>
+                                        </div>
+                                        <div className="flex items-center gap-2 shrink-0">
+                                          <span className="text-[9px] text-slate-400">{formatUploadSize(u.size)} · {formatUploadDate(u.uploadedAt)}</span>
+                                          <a
+                                            href={`/api/students/${student.id}/uploads/${u.id}/download`}
+                                            className="px-2 py-1 text-[9.5px] font-bold bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg"
+                                          >
+                                            Скачать
+                                          </a>
+                                        </div>
+                                      </div>
+                                    ))
+                                  )}
+                                </div>
+                              )}
                               {creds && (
                                 <div className="flex items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
                                   <p className="text-[10px] text-amber-800 font-semibold">

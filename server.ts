@@ -826,16 +826,23 @@ app.put("/api/students/:id/group", (req: AuthedRequest, res) => {
 
 app.post("/api/students/:id/reset-password", (req: AuthedRequest, res) => {
   const student = db
-    .prepare("SELECT id FROM students WHERE id = ? AND teacher_id = ?")
-    .get(req.params.id, req.teacherId);
+    .prepare("SELECT id, name, username FROM students WHERE id = ? AND teacher_id = ?")
+    .get(req.params.id, req.teacherId) as any;
   if (!student) {
     res.status(404).json({ error: "Ученик не найден" });
     return;
   }
+  // Старые ученики (заведённые до логинов/паролей) могли остаться без username —
+  // на сброс пароля заодно выдаём его, иначе новый пароль будет не к чему привязать.
+  const username = student.username || generateUsername(student.name);
   const password = generatePassword();
   const passwordHash = bcrypt.hashSync(password, 12);
-  db.prepare("UPDATE students SET password_hash = ? WHERE id = ?").run(passwordHash, req.params.id);
-  res.json({ success: true, credentials: { password } });
+  db.prepare("UPDATE students SET password_hash = ?, username = ? WHERE id = ?").run(
+    passwordHash,
+    username,
+    req.params.id
+  );
+  res.json({ success: true, credentials: { username, password } });
 });
 
 app.get("/api/students/:id/uploads", (req: AuthedRequest, res) => {
