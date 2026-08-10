@@ -1,0 +1,6 @@
+{
+  "name": "LabExam",
+  "description": "Интерактивная образовательная платформа для подготовки к ЕГЭ по математике",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
