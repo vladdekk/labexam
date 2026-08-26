@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckIcon, Clock, Sliders, Sparkles, User } from 'lucide-react';
+import { CheckIcon, Clock, Sliders, User } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 
 interface StudentUpload {
@@ -27,6 +27,52 @@ export const TeacherDashboard: React.FC = () => {
   // а не разом для всех, чтобы не делать N запросов при каждой отрисовке списка.
   const [expandedUploads, setExpandedUploads] = useState<Record<string, StudentUpload[]>>({});
   const [loadingUploadsFor, setLoadingUploadsFor] = useState<string | null>(null);
+
+  // Способ сдачи новой работы — влияет на то, что показывает форма конструктора ниже.
+  const [assignSubmissionMode, setAssignSubmissionMode] = useState<'tasks' | 'file'>('tasks');
+  // Необязательный файл от учителя, который прикладывается к создаваемой работе.
+  const [assignAttachment, setAssignAttachment] = useState<File | null>(null);
+
+  // Работы "на проверке" — какая сейчас раскрыта, и черновик оценки/комментария по ней.
+  const [reviewingAssignmentId, setReviewingAssignmentId] = useState<string | null>(null);
+  const [reviewScore, setReviewScore] = useState('');
+  const [reviewFeedback, setReviewFeedback] = useState('');
+  const [reviewFile, setReviewFile] = useState<StudentUpload | null>(null);
+  // Файл с проверенной работой, который учитель отправляет ученику вместе с оценкой.
+  const [reviewAttachment, setReviewAttachment] = useState<File | null>(null);
+
+  const openReview = async (ass: any) => {
+    if (reviewingAssignmentId === ass.id) {
+      setReviewingAssignmentId(null);
+      return;
+    }
+    setReviewingAssignmentId(ass.id);
+    setReviewScore(String(ass.score || ''));
+    setReviewFeedback(ass.teacherFeedback || '');
+    setReviewFile(null);
+    setReviewAttachment(null);
+    if (ass.submissionMode === 'file') {
+      const res = await fetch(`/api/students/${ass.studentId}/uploads`, { credentials: 'include' });
+      if (res.ok) {
+        const data = await res.json();
+        const file = (data.uploads || []).find((u: StudentUpload & { assignmentId?: string }) => (u as any).assignmentId === ass.id);
+        setReviewFile(file || null);
+      }
+    }
+  };
+
+  const submitReview = async (id: string) => {
+    const score = Number(reviewScore);
+    if (Number.isNaN(score)) {
+      triggerNotification('Введите числовую оценку');
+      return;
+    }
+    const ok = await handleReviewAssignment(id, { score, teacherFeedback: reviewFeedback, attachment: reviewAttachment });
+    if (ok) {
+      setReviewingAssignmentId(null);
+      setReviewAttachment(null);
+    }
+  };
 
   const toggleStudentUploads = async (studentId: string) => {
     if (studentId in expandedUploads) {
@@ -69,6 +115,7 @@ export const TeacherDashboard: React.FC = () => {
     handleRemoveStudent,
     handleAssignWork,
     handleRemoveAssignment,
+    handleReviewAssignment,
     triggerNotification,
   } = useApp();
 
@@ -112,11 +159,8 @@ export const TeacherDashboard: React.FC = () => {
 </div>
 
                
-                {/* MAIN TEACHER TASK AND PDF PARSING AREA */}
-                <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-                  
-                  {/* Student Registry Panel */}
-                  <div className="xl:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm text-left space-y-4 font-sans">
+                {/* Student Registry Panel */}
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm text-left space-y-4 font-sans">
                     <div className="border-b border-slate-150 pb-3">
                       <h3 className="font-extrabold text-slate-900 text-sm flex items-center gap-1.5 font-sans">
                         <User className="h-4.5 w-4.5 text-indigo-550" />
@@ -312,96 +356,6 @@ export const TeacherDashboard: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* PDF Parser & AI Task Extractor (GEMINI-POWERED) */}
-                  <div className="xl:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm text-left space-y-4">
-                    <div className="border-b border-slate-150 pb-3">
-                      <span className="px-2 py-0.5 bg-emerald-50 text-emerald-800 font-black text-[9px] rounded-full uppercase border border-emerald-100 leading-none font-sans">
-                        AI PDF Parser (Gemini SDK)
-                      </span>
-                      <h3 className="font-extrabold text-slate-900 text-sm mt-3 flex items-center gap-1.5 font-sans">
-                        <Sparkles className="h-4.5 w-4.5 text-orange-400" />
-                        Распознавание задач из PDF-файлов и книг
-                      </h3>
-                      <p className="text-[11px] text-slate-400 font-sans">Скопируйте грязный текст или упражнения из любой методички — ИИ превратит их в красивые интерактивные задания</p>
-                    </div>
-
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        const formData = new FormData(e.currentTarget);
-                        const pText = formData.get('pdfText') as string;
-                        const pLevel = formData.get('targetLevel') as string;
-
-                        if (!pText || pText.trim() === '') {
-                          triggerNotification("Вставьте скопированный текстовый фрагмент");
-                          return;
-                        }
-
-                        // Trigger visual spinner state
-                        const btn = document.getElementById('ai-parser-submit') as HTMLButtonElement;
-                        if (btn) btn.disabled = true;
-                        triggerNotification("Gemini ИИ анализирует и решает математические задачи...");
-
-                        try {
-                          const res = await fetch('/api/parse-pdf', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  credentials: 'include',
-  body: JSON.stringify({ text: pText, targetLevel: pLevel })
-});
-
-                          if (res.ok) {
-                            const data = await res.json();
-                            if (data.tasks && data.tasks.length > 0) {
-                              handleAddCustomTasks(data.tasks);
-                              triggerNotification(`Распознано и добавлено ${data.tasks.length} задач в банк платформы!`);
-                              e.currentTarget.reset();
-                            } else {
-                              triggerNotification("ИИ не нашел математических задач в тексте. Попробуйте еще раз.");
-                            }
-                          } else {
-                            const err = await res.json();
-                            triggerNotification(err.error || "Ошибка парсинга PDF");
-                          }
-                        } catch (err) {
-                          triggerNotification("Ошибка связи с сервером при обработке");
-                        } finally {
-                          if (btn) btn.disabled = false;
-                        }
-                      }}
-                      className="space-y-4"
-                    >
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-black uppercase tracking-wider text-slate-400 block font-sans">Скопированный фрагмент текста</label>
-                        <textarea
-                          name="pdfText"
-                          placeholder="Задание 1. Найдите корень уравнения... или В треугольнике ABC угол C равен 90..."
-                          rows={4}
-                          className="w-full p-2.5 text-xs border border-slate-200 rounded-xl focus:outline-none font-mono tracking-tight"
-                        />
-                      </div>
-
-                      <div className="flex items-center justify-between gap-4 font-sans">
-                        <div className="flex items-center gap-2">
-                          <label className="text-xs font-bold text-slate-755">Уровень ЕГЭ:</label>
-                          <select name="targetLevel" className="px-2.5 py-1 border rounded-lg text-xs font-bold bg-white focus:outline-none cursor-pointer">
-                            <option value="profile">Профильный</option>
-                            <option value="base">Базовый</option>
-                          </select>
-                        </div>
-                        <button
-                          type="submit"
-                          id="ai-parser-submit"
-                          className="px-4 py-2 bg-indigo-650 hover:bg-indigo-550 text-white font-extrabold text-xs rounded-xl shadow-sm cursor-pointer flex items-center gap-1.5"
-                        >
-                          <Sparkles className="h-4 w-4 fill-current text-white animate-bounce" />
-                          Конвертировать по шагам через ИИ
-                        </button>
-                      </div>
-                    </form>
-                  </div>
-                </div>
-
                 {/* Assignment Constructor Form ("Выдать новую работу") */}
                 <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm text-left space-y-4">
                   <div className="border-b border-slate-150 pb-3">
@@ -428,19 +382,25 @@ export const TeacherDashboard: React.FC = () => {
                         if (el && el.checked) chosenStudents.push(s.id);
                       });
 
-                      // Gather selected tasks checkboxes
+                      // Gather selected tasks checkboxes (только для режима "Задачи из банка")
                       const chosenTasks: string[] = [];
-                      tasksList.forEach(t => {
-                        const el = document.getElementById(`assign-task-${t.id}`) as HTMLInputElement;
-                        if (el && el.checked) chosenTasks.push(t.id);
-                      });
+                      if (assignSubmissionMode === 'tasks') {
+                        tasksList.forEach(t => {
+                          const el = document.getElementById(`assign-task-${t.id}`) as HTMLInputElement;
+                          if (el && el.checked) chosenTasks.push(t.id);
+                        });
+                      }
 
                       if (chosenStudents.length === 0) {
                         triggerNotification("Ошибка: Выберите по крайней мере одного ученика!");
                         return;
                       }
-                      if (chosenTasks.length === 0) {
+                      if (assignSubmissionMode === 'tasks' && chosenTasks.length === 0) {
                         triggerNotification("Ошибка: Отметьте задачи для выдачи!");
+                        return;
+                      }
+                      if (assignSubmissionMode === 'file' && !description.trim()) {
+                        triggerNotification("Ошибка: Опишите, что нужно сдать!");
                         return;
                       }
 
@@ -450,11 +410,15 @@ export const TeacherDashboard: React.FC = () => {
                         description,
                         type,
                         taskIds: chosenTasks,
-                        deadline
+                        deadline,
+                        submissionMode: assignSubmissionMode,
+                        attachment: assignAttachment,
                       });
 
                       if (ok) {
                         e.currentTarget.reset();
+                        setAssignSubmissionMode('tasks');
+                        setAssignAttachment(null);
                         // Uncheck select inputs
                         students.forEach(s => {
                           const el = document.getElementById(`assign-student-${s.id}`) as HTMLInputElement;
@@ -497,21 +461,61 @@ export const TeacherDashboard: React.FC = () => {
                       </div>
                     </div>
 
+                    <div className="space-y-1.5">
+                      <label className="text-[10px] font-black uppercase text-slate-400 block">Способ сдачи</label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className={`flex items-center gap-2 p-2.5 border rounded-xl text-xs font-bold cursor-pointer ${assignSubmissionMode === 'tasks' ? 'border-indigo-500 bg-indigo-50/50 text-indigo-700' : 'border-slate-200 text-slate-600'}`}>
+                          <input
+                            type="radio"
+                            name="submissionModeRadio"
+                            checked={assignSubmissionMode === 'tasks'}
+                            onChange={() => setAssignSubmissionMode('tasks')}
+                          />
+                          Задачи из банка
+                        </label>
+                        <label className={`flex items-center gap-2 p-2.5 border rounded-xl text-xs font-bold cursor-pointer ${assignSubmissionMode === 'file' ? 'border-indigo-500 bg-indigo-50/50 text-indigo-700' : 'border-slate-200 text-slate-600'}`}>
+                          <input
+                            type="radio"
+                            name="submissionModeRadio"
+                            checked={assignSubmissionMode === 'file'}
+                            onChange={() => setAssignSubmissionMode('file')}
+                          />
+                          Файл от ученика
+                        </label>
+                      </div>
+                    </div>
+
                     <div className="space-y-1">
-                      <label className="text-[10px] font-black uppercase text-slate-400 block">Описание / Пояснения к работе</label>
-                      <input 
-                        type="text" 
-                        name="description" 
-                        placeholder="Все задания выполнить с кратким обоснованием на листах-черновиках." 
+                      <label className="text-[10px] font-black uppercase text-slate-400 block">
+                        {assignSubmissionMode === 'file' ? 'Задание для ученика (что сделать и сдать файлом)' : 'Описание / Пояснения к работе'}
+                      </label>
+                      <input
+                        type="text"
+                        name="description"
+                        required={assignSubmissionMode === 'file'}
+                        placeholder={assignSubmissionMode === 'file'
+                          ? 'Реши №5-10 из учебника на стр. 42, сфотографируй решение и загрузи сюда.'
+                          : 'Все задания выполнить с кратким обоснованием на листах-черновиках.'}
                         className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none font-medium"
                       />
                     </div>
 
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-black uppercase text-slate-400 block">Приложить файл к заданию (необязательно)</label>
+                      <input
+                        type="file"
+                        accept="application/pdf,image/jpeg,image/png,image/heic,image/webp,.doc,.docx"
+                        onChange={(e) => setAssignAttachment(e.target.files?.[0] || null)}
+                        className="w-full text-xs"
+                      />
+                      <p className="text-[10px] text-slate-400">Например, скан листа с условиями. PDF, фото или Word, до 50 МБ.</p>
+                    </div>
+
                     {/* Checkbox selector column: Student Select Panel AND Task Select Panel */}
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start font-sans">
-                      
+                    <div className={`grid grid-cols-1 gap-6 items-start font-sans ${assignSubmissionMode === 'tasks' ? 'lg:grid-cols-12' : ''}`}>
+
                       {/* Left: Students checkboxes */}
-                      <div className="lg:col-span-4 border border-slate-150 p-4 rounded-xl bg-slate-50/20 text-left space-y-2">
+                      <div className={`${assignSubmissionMode === 'tasks' ? 'lg:col-span-4' : ''} border border-slate-150 p-4 rounded-xl bg-slate-50/20 text-left space-y-2`}>
                         <p className="text-xs font-black uppercase text-slate-400 tracking-wider">Кому выдать:</p>
                         {students.length === 0 ? (
                           <p className="text-[11px] text-slate-400 font-sans">Зачислите учеников в группу.</p>
@@ -527,25 +531,27 @@ export const TeacherDashboard: React.FC = () => {
                         )}
                       </div>
 
-                      {/* Right: Tasks Selector checkboxes with quick details */}
-                      <div className="lg:col-span-8 border border-slate-150 p-4 rounded-xl bg-slate-50/20 text-left space-y-2">
-                        <div className="flex justify-between items-center bg-slate-100 p-2 rounded-lg mb-2">
-                          <p className="text-xs font-black uppercase text-slate-400 tracking-wider leading-none">Отметьте задачи ({tasksList.length}):</p>
-                          <span className="text-[10px] text-indigo-700 font-bold">Уровень: {user.level === 'profile' ? 'Профиль' : 'База'}</span>
+                      {/* Right: Tasks Selector checkboxes with quick details — только в режиме "Задачи из банка" */}
+                      {assignSubmissionMode === 'tasks' && (
+                        <div className="lg:col-span-8 border border-slate-150 p-4 rounded-xl bg-slate-50/20 text-left space-y-2">
+                          <div className="flex justify-between items-center bg-slate-100 p-2 rounded-lg mb-2">
+                            <p className="text-xs font-black uppercase text-slate-400 tracking-wider leading-none">Отметьте задачи ({tasksList.length}):</p>
+                            <span className="text-[10px] text-indigo-700 font-bold">Уровень: {user.level === 'profile' ? 'Профиль' : 'База'}</span>
+                          </div>
+                          <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                            {tasksList.filter(t => t.level === user.level).map(task => (
+                              <label key={task.id} className="flex items-start gap-3 p-2 border border-slate-100 bg-white hover:border-slate-200 rounded-xl cursor-pointer text-xs transition duration-100">
+                                <input type="checkbox" id={`assign-task-${task.id}`} className="rounded border-slate-300 mt-0.5 cursor-pointer" />
+                                <div className="space-y-0.5 select-none text-left">
+                                  <span className="font-bold text-slate-950">№{task.number}. {task.title}</span>
+                                  <span className="mx-2 bg-slate-100 px-1.5 py-0.5 rounded text-[10px] font-semibold text-slate-600 uppercase">{task.difficulty}</span>
+                                  <p className="text-slate-500 font-sans tracking-tight mt-1 leading-normal line-clamp-1">{task.question}</p>
+                                </div>
+                              </label>
+                            ))}
+                          </div>
                         </div>
-                        <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                          {tasksList.filter(t => t.level === user.level).map(task => (
-                            <label key={task.id} className="flex items-start gap-3 p-2 border border-slate-100 bg-white hover:border-slate-200 rounded-xl cursor-pointer text-xs transition duration-100">
-                              <input type="checkbox" id={`assign-task-${task.id}`} className="rounded border-slate-300 mt-0.5 cursor-pointer" />
-                              <div className="space-y-0.5 select-none text-left">
-                                <span className="font-bold text-slate-950">№{task.number}. {task.title}</span>
-                                <span className="mx-2 bg-slate-100 px-1.5 py-0.5 rounded text-[10px] font-semibold text-slate-600 uppercase">{task.difficulty}</span>
-                                <p className="text-slate-500 font-sans tracking-tight mt-1 leading-normal line-clamp-1">{task.question}</p>
-                              </div>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
+                      )}
                     </div>
 
                     <button
@@ -582,37 +588,66 @@ export const TeacherDashboard: React.FC = () => {
                           <tbody>
                             {assignments.map(ass => {
                               const stud = students.find(s => s.id === ass.studentId);
+                              const awaitingReview = ass.completed && !ass.reviewed;
                               return (
-                                <tr key={ass.id} className="border-b border-slate-100 hover:bg-slate-50/50">
+                                <React.Fragment key={ass.id}>
+                                <tr className="border-b border-slate-100 hover:bg-slate-50/50">
                                   <td className="py-3 px-3 font-bold text-slate-900">{stud ? stud.name : 'Исключен'}</td>
-                                  <td className="py-3 px-2 font-semibold text-slate-800">{ass.title}</td>
+                                  <td className="py-3 px-2 font-semibold text-slate-800">
+                                    {ass.title}
+                                    <span className="block text-[9px] text-slate-400 font-normal uppercase">
+                                      {ass.submissionMode === 'file' ? 'Файл от ученика' : 'Задачи из банка'}
+                                    </span>
+                                    {ass.attachmentOriginalName && (
+                                      <a
+                                        href={`/api/assignments/${ass.id}/attachment`}
+                                        className="text-[9px] text-indigo-600 hover:text-indigo-800 font-bold"
+                                      >
+                                        📎 {ass.attachmentOriginalName}
+                                      </a>
+                                    )}
+                                  </td>
                                   <td className="py-3 px-2">
                                     <span className="bg-slate-100 px-2 py-0.5 rounded text-[10px] font-bold text-slate-600 uppercase">
                                       {ass.type === 'homework' ? 'Домашка' : ass.type === 'mock' ? 'Пробник' : 'Тренировка'}
                                     </span>
                                   </td>
                                   <td className="py-3 px-2">
-                                    {ass.completed ? (
-                                      <span className="text-emerald-600 font-bold flex items-center gap-1 font-sans">
-                                        <CheckIcon className="h-3.5 w-3.5 text-emerald-500" /> Сдано
-                                      </span>
-                                    ) : (
+                                    {!ass.completed ? (
                                       <span className="text-amber-600 font-bold flex items-center gap-1 font-sans">
                                         <Clock className="h-3.5 w-3.5 text-amber-500 animate-pulse" /> В процессе
+                                      </span>
+                                    ) : ass.reviewed ? (
+                                      <span className="text-emerald-600 font-bold flex items-center gap-1 font-sans">
+                                        <CheckIcon className="h-3.5 w-3.5 text-emerald-500" /> Проверено
+                                      </span>
+                                    ) : (
+                                      <span className="text-indigo-600 font-bold flex items-center gap-1 font-sans">
+                                        <Clock className="h-3.5 w-3.5 text-indigo-500" /> На проверке
                                       </span>
                                     )}
                                   </td>
                                   <td className="py-3 px-2">
                                     {ass.completed ? (
                                       <span className="font-extrabold text-indigo-750 font-sans">
-                                        {ass.score} {user.level === 'profile' ? 'б.' : 'из 5'} 
-                                        <span className="text-[10px] text-slate-400 font-normal ml-1">({ass.pointsEarned || 0} баллов)</span>
+                                        {ass.score} {user.level === 'profile' ? 'б.' : 'из 5'}
+                                        {ass.maxPoints > 0 && (
+                                          <span className="text-[10px] text-slate-400 font-normal ml-1">({ass.pointsEarned || 0} баллов)</span>
+                                        )}
                                       </span>
                                     ) : (
                                       <span className="text-slate-400">—</span>
                                     )}
                                   </td>
-                                  <td className="py-3 px-2 text-right">
+                                  <td className="py-3 px-2 text-right space-x-1.5 whitespace-nowrap">
+                                    {awaitingReview && (
+                                      <button
+                                        onClick={() => openReview(ass)}
+                                        className="text-indigo-600 hover:text-indigo-800 font-bold bg-indigo-50 px-2 py-1 rounded hover:bg-indigo-100 transition text-[10px] cursor-pointer"
+                                      >
+                                        {reviewingAssignmentId === ass.id ? 'СВЕРНУТЬ' : 'ПРОВЕРИТЬ'}
+                                      </button>
+                                    )}
                                     <button
                                       onClick={() => handleRemoveAssignment(ass.id)}
                                       className="text-rose-500 hover:text-rose-700 font-bold bg-rose-50 px-2 py-1 rounded hover:bg-rose-100 transition text-[10px] cursor-pointer"
@@ -621,6 +656,99 @@ export const TeacherDashboard: React.FC = () => {
                                     </button>
                                   </td>
                                 </tr>
+                                {reviewingAssignmentId === ass.id && (
+                                  <tr className="bg-slate-50/60 border-b border-slate-100">
+                                    <td colSpan={6} className="p-4">
+                                      <div className="space-y-3">
+                                        {ass.submissionMode === 'file' ? (
+                                          reviewFile ? (
+                                            <div className="flex items-center justify-between gap-2 bg-white border border-slate-150 rounded-lg px-3 py-2">
+                                              <span className="text-xs font-semibold text-slate-800 truncate">{(reviewFile as any).title}</span>
+                                              <a
+                                                href={`/api/students/${ass.studentId}/uploads/${reviewFile.id}/download`}
+                                                className="px-2.5 py-1 text-[10px] font-bold bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg shrink-0"
+                                              >
+                                                Скачать файл
+                                              </a>
+                                            </div>
+                                          ) : (
+                                            <p className="text-xs text-slate-400">Загрузка файла...</p>
+                                          )
+                                        ) : (
+                                          <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                                            {ass.taskIds.map((taskId: string) => {
+                                              const task = tasksList.find(t => t.id === taskId);
+                                              const state = ass.taskStates[taskId];
+                                              if (!task) return null;
+                                              return (
+                                                <div key={taskId} className="bg-white border border-slate-150 rounded-lg px-3 py-2 text-xs space-y-1">
+                                                  <div className="flex items-center justify-between gap-2">
+                                                    <span className="font-bold text-slate-800">№{task.number}. {task.title}</span>
+                                                    {state?.isCorrect ? (
+                                                      <span className="text-emerald-600 font-bold bg-emerald-50 px-2 py-0.5 rounded text-[10px]">Верно</span>
+                                                    ) : (
+                                                      <span className="text-rose-600 font-bold bg-rose-50 px-2 py-0.5 rounded text-[10px]">Неверно</span>
+                                                    )}
+                                                  </div>
+                                                  <p className="text-slate-500">
+                                                    Ответ ученика: <span className="font-mono text-slate-700">{state?.studentAnswer || '—'}</span>
+                                                    {!state?.isPart2 && <span className="text-slate-400"> (правильный: <span className="font-mono">{task.correctAnswer}</span>)</span>}
+                                                  </p>
+                                                </div>
+                                              );
+                                            })}
+                                          </div>
+                                        )}
+
+                                        <div className="space-y-1">
+                                          <label className="text-[10px] font-black uppercase text-slate-400 block">
+                                            Файл с проверенной работой (необязательно)
+                                          </label>
+                                          <input
+                                            type="file"
+                                            accept="application/pdf,image/jpeg,image/png,image/heic,image/webp,.doc,.docx"
+                                            onChange={(e) => setReviewAttachment(e.target.files?.[0] || null)}
+                                            className="w-full text-xs"
+                                          />
+                                          {ass.reviewAttachmentOriginalName && !reviewAttachment && (
+                                            <p className="text-[10px] text-slate-400">
+                                              Уже отправлено: {ass.reviewAttachmentOriginalName} — выбери новый файл, чтобы заменить.
+                                            </p>
+                                          )}
+                                        </div>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+                                          <div className="space-y-1">
+                                            <label className="text-[10px] font-black uppercase text-slate-400 block">Оценка</label>
+                                            <input
+                                              type="number"
+                                              value={reviewScore}
+                                              onChange={(e) => setReviewScore(e.target.value)}
+                                              className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
+                                            />
+                                          </div>
+                                          <div className="sm:col-span-2 space-y-1">
+                                            <label className="text-[10px] font-black uppercase text-slate-400 block">Комментарий ученику</label>
+                                            <input
+                                              type="text"
+                                              value={reviewFeedback}
+                                              onChange={(e) => setReviewFeedback(e.target.value)}
+                                              placeholder="Молодец, но проверь знаки в №7"
+                                              className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
+                                            />
+                                          </div>
+                                          <button
+                                            onClick={() => submitReview(ass.id)}
+                                            className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-[11px] rounded-lg"
+                                          >
+                                            Сохранить проверку
+                                          </button>
+                                        </div>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )}
+                                </React.Fragment>
                               );
                             })}
                           </tbody>

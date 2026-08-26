@@ -1,5 +1,5 @@
 import React from 'react';
-import { Award, BookOpen, FileText, Flame, RotateCcw, Sliders, UploadCloud } from 'lucide-react';
+import { Award, BookOpen, ClipboardList, FileText, Flame, GraduationCap, RotateCcw, Sliders, UploadCloud } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import { StudentDashboard } from './StudentDashboard';
 import { TeacherDashboard } from './TeacherDashboard';
@@ -70,8 +70,24 @@ export const DashboardView: React.FC = () => {
                   <FileText className="h-4 w-4 text-slate-400" />
                   <span>Материалы</span>
                 </button>
+                {isTeacher && (
+                  <button
+                    onClick={() => setCurrentView('journal')}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-slate-700 hover:text-slate-955 hover:bg-slate-50 rounded-lg transition-all"
+                  >
+                    <GraduationCap className="h-4 w-4 text-slate-400" />
+                    <span>Журнал</span>
+                  </button>
+                )}
                 {!isTeacher && (
                   <>
+                    <button
+                      onClick={() => setCurrentView('assignments')}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-slate-700 hover:text-slate-955 hover:bg-slate-50 rounded-lg transition-all"
+                    >
+                      <ClipboardList className="h-4 w-4 text-slate-400" />
+                      <span>Домашние задания</span>
+                    </button>
                     <button
                       onClick={() => setCurrentView('uploads')}
                       className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold text-slate-700 hover:text-slate-955 hover:bg-slate-50 rounded-lg transition-all"

@@ -7,7 +7,8 @@
  *   ...
  *   {currentView === 'materials' && <MaterialsPanel />}
  */
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { examTaskNames, MATERIAL_TOPICS } from "../constants/examMeta";
 
 interface Material {
   id: string;
@@ -18,6 +19,8 @@ interface Material {
   uploadedAt: string;
   groupId: string | null;
   groupName: string | null;
+  taskNumber: number | null;
+  topic: string | null;
 }
 
 interface Group {
@@ -31,6 +34,25 @@ const CATEGORIES: { key: string; label: string }[] = [
   { key: "mock_exams", label: "Варианты пробников" },
   { key: "other", label: "Другое" },
 ];
+
+// Значение "привязки" материала кодируется одной строкой для компактного
+// select'а: "" — без привязки, "num:5" — номер задания, "topic:Тригонометрия" — тема.
+type TagValue = string;
+function encodeTag(taskNumber: number | null, topic: string | null): TagValue {
+  if (taskNumber) return `num:${taskNumber}`;
+  if (topic) return `topic:${topic}`;
+  return "";
+}
+function decodeTag(value: TagValue): { taskNumber: number | ""; topic: string } {
+  if (value.startsWith("num:")) return { taskNumber: Number(value.slice(4)), topic: "" };
+  if (value.startsWith("topic:")) return { taskNumber: "", topic: value.slice(6) };
+  return { taskNumber: "", topic: "" };
+}
+function tagLabel(m: Material): string {
+  if (m.taskNumber) return `№${m.taskNumber}`;
+  if (m.topic) return m.topic;
+  return "";
+}
 
 function formatSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`;
@@ -49,8 +71,11 @@ export const MaterialsPanel: React.FC = () => {
   const [uploading, setUploading] = useState(false);
   const [uploadTitle, setUploadTitle] = useState("");
   const [uploadGroupId, setUploadGroupId] = useState("");
+  const [uploadTag, setUploadTag] = useState<TagValue>("");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
+  // Выбранное "окошко" (номер или тема) во вкладке "Теория" — фильтрует список ниже.
+  const [tileFilter, setTileFilter] = useState<TagValue>("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -68,6 +93,10 @@ export const MaterialsPanel: React.FC = () => {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    setTileFilter("");
+  }, [activeCategory]);
 
   useEffect(() => {
     fetch("/api/groups", { credentials: "include" })
@@ -88,6 +117,11 @@ export const MaterialsPanel: React.FC = () => {
       formData.append("category", activeCategory);
       formData.append("title", uploadTitle.trim() || uploadFile.name);
       if (uploadGroupId) formData.append("groupId", uploadGroupId);
+      if (activeCategory === "theory" && uploadTag) {
+        const { taskNumber, topic } = decodeTag(uploadTag);
+        if (taskNumber) formData.append("taskNumber", String(taskNumber));
+        if (topic) formData.append("topic", topic);
+      }
 
       const res = await fetch("/api/materials", {
         method: "POST",
@@ -103,6 +137,7 @@ export const MaterialsPanel: React.FC = () => {
 
       setUploadTitle("");
       setUploadGroupId("");
+      setUploadTag("");
       setUploadFile(null);
       const fileInput = document.getElementById("material-file-input") as HTMLInputElement | null;
       if (fileInput) fileInput.value = "";
@@ -131,6 +166,23 @@ export const MaterialsPanel: React.FC = () => {
     });
     if (res.ok) load();
   };
+
+  const changeTag = async (id: string, tag: TagValue) => {
+    const { taskNumber, topic } = decodeTag(tag);
+    const res = await fetch(`/api/materials/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ taskNumber: taskNumber || "", topic: topic || "" }),
+    });
+    if (res.ok) load();
+  };
+
+  const visibleMaterials = useMemo(() => {
+    if (activeCategory !== "theory" || !tileFilter) return materials;
+    const { taskNumber, topic } = decodeTag(tileFilter);
+    return materials.filter((m) => (taskNumber ? m.taskNumber === taskNumber : m.topic === topic));
+  }, [materials, activeCategory, tileFilter]);
 
   return (
     <div className="p-4 max-w-4xl mx-auto space-y-5">
@@ -177,6 +229,27 @@ export const MaterialsPanel: React.FC = () => {
             ))}
           </select>
         </div>
+        {activeCategory === "theory" && (
+          <div className="flex flex-col sm:flex-row gap-2">
+            <select
+              value={uploadTag}
+              onChange={(e) => setUploadTag(e.target.value)}
+              className="flex-1 px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+            >
+              <option value="">Без привязки</option>
+              <optgroup label="По номеру задания">
+                {Array.from({ length: 19 }, (_, i) => i + 1).map((num) => (
+                  <option key={`num:${num}`} value={`num:${num}`}>№{num}. {examTaskNames[num]}</option>
+                ))}
+              </optgroup>
+              <optgroup label="По теме">
+                {MATERIAL_TOPICS.map((t) => (
+                  <option key={`topic:${t}`} value={`topic:${t}`}>{t}</option>
+                ))}
+              </optgroup>
+            </select>
+          </div>
+        )}
         <div className="flex flex-col sm:flex-row gap-2">
           <input
             id="material-file-input"
@@ -197,26 +270,118 @@ export const MaterialsPanel: React.FC = () => {
         <p className="text-[11px] text-slate-400">Только PDF, до 50 МБ.</p>
       </div>
 
+      {/* Окошки-навигация по номеру задания и по теме (только вкладка "Теория") */}
+      {activeCategory === "theory" && (
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <h3 className="text-xs font-black uppercase text-slate-400 tracking-wider">По номеру задания</h3>
+            <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-1.5">
+              {Array.from({ length: 19 }, (_, i) => i + 1).map((num) => {
+                const tag = `num:${num}`;
+                const count = materials.filter((m) => m.taskNumber === num).length;
+                const isActive = tileFilter === tag;
+                return (
+                  <button
+                    key={tag}
+                    onClick={() => setTileFilter(isActive ? "" : tag)}
+                    title={examTaskNames[num]}
+                    className={`p-2 rounded-xl border text-center transition-colors ${
+                      isActive
+                        ? "bg-indigo-600 border-indigo-600 text-white"
+                        : "bg-white border-slate-200 hover:border-slate-300 text-slate-700"
+                    }`}
+                  >
+                    <div className="text-xs font-black">№{num}</div>
+                    <div className={`text-[9px] ${isActive ? "text-indigo-100" : "text-slate-400"}`}>{count}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <h3 className="text-xs font-black uppercase text-slate-400 tracking-wider">По теме</h3>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+              {MATERIAL_TOPICS.map((t) => {
+                const tag = `topic:${t}`;
+                const count = materials.filter((m) => m.topic === t).length;
+                const isActive = tileFilter === tag;
+                return (
+                  <button
+                    key={tag}
+                    onClick={() => setTileFilter(isActive ? "" : tag)}
+                    className={`p-3 rounded-xl border text-left transition-colors ${
+                      isActive
+                        ? "bg-indigo-600 border-indigo-600 text-white"
+                        : "bg-white border-slate-200 hover:border-slate-300 text-slate-700"
+                    }`}
+                  >
+                    <div className="text-xs font-bold">{t}</div>
+                    <div className={`text-[9px] mt-0.5 ${isActive ? "text-indigo-100" : "text-slate-400"}`}>{count} файлов</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {tileFilter && (
+            <button
+              onClick={() => setTileFilter("")}
+              className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800"
+            >
+              ✕ Сбросить фильтр — показать все материалы теории
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Список файлов */}
       <div className="space-y-2">
         {loading && <div className="text-sm text-slate-400">Загрузка списка...</div>}
-        {!loading && materials.length === 0 && (
+        {!loading && visibleMaterials.length === 0 && (
           <div className="text-sm text-slate-400 text-center py-8 bg-slate-50 rounded-xl">
-            В этом разделе пока ничего нет
+            {tileFilter ? "В этом окошке пока ничего нет" : "В этом разделе пока ничего нет"}
           </div>
         )}
-        {materials.map((m) => (
+        {visibleMaterials.map((m) => (
           <div
             key={m.id}
             className="flex items-center justify-between gap-3 bg-white border border-slate-150 rounded-xl px-4 py-3"
           >
             <div className="min-w-0">
-              <div className="text-sm font-semibold text-slate-800 truncate">{m.title}</div>
+              <div className="text-sm font-semibold text-slate-800 truncate">
+                {m.title}
+                {tagLabel(m) && (
+                  <span className="ml-1.5 px-1.5 py-0.5 bg-indigo-50 text-indigo-700 text-[9px] font-bold rounded uppercase align-middle">
+                    {tagLabel(m)}
+                  </span>
+                )}
+              </div>
               <div className="text-[11px] text-slate-400">
                 {formatSize(m.size)} · загружено {formatDate(m.uploadedAt)}
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              {activeCategory === "theory" && (
+                <select
+                  value={encodeTag(m.taskNumber, m.topic)}
+                  onChange={(e) => changeTag(m.id, e.target.value)}
+                  className="px-2 py-1.5 text-[11px] font-bold border border-slate-200 rounded-lg bg-white max-w-[110px]"
+                  title="Привязка"
+                >
+                  <option value="">Без привязки</option>
+                  <optgroup label="По номеру задания">
+                    {Array.from({ length: 19 }, (_, i) => i + 1).map((num) => (
+                      <option key={`num:${num}`} value={`num:${num}`}>№{num}</option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="По теме">
+                    {MATERIAL_TOPICS.map((t) => (
+                      <option key={`topic:${t}`} value={`topic:${t}`}>{t}</option>
+                    ))}
+                  </optgroup>
+                </select>
+              )}
               <select
                 value={m.groupId || ""}
                 onChange={(e) => changeGroup(m.id, e.target.value)}

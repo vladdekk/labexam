@@ -11,7 +11,7 @@ export const CatalogView: React.FC = () => {
     bankSize,
     user,
     setUser,
-    solvedHistory,
+    studentStats,
     bookmarkedTasks,
     catalogLevel,
     setCatalogLevel,
@@ -569,9 +569,9 @@ export const CatalogView: React.FC = () => {
 
               return filteredList.map(task => {
                 // Determine user progress in this task ID
-                const solvedRecord = solvedHistory.find(h => h.id === task.id);
-                const hasSolvedCorrectly = solvedRecord && solvedRecord.isCorrect;
-                const hasTriedIncorrecly = solvedRecord && !solvedRecord.isCorrect;
+                const solvedState = studentStats?.solvedTaskIds[task.id];
+                const hasSolvedCorrectly = solvedState === true;
+                const hasTriedIncorrecly = solvedState === false;
 
                 // Extract source numeric identifier from 3-part ID
                 const sourceCode = task.id.split('-')[2] || "05";

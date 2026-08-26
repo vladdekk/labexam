@@ -15,6 +15,8 @@ import { AuthModal } from './views/AuthModal';
 import { DashboardView } from './views/DashboardView';
 import { CatalogView } from './views/CatalogView';
 import { SimulatorView } from './views/SimulatorView';
+import { StudentAssignmentsView } from './views/StudentAssignmentsView';
+import { TeacherJournalView } from './views/TeacherJournalView';
 
 export default function App() {
   return (
@@ -57,6 +59,8 @@ function AppShell() {
       {currentView === 'taskEditor' && <TaskBankEditor />}
       {currentView === 'materials' && (isTeacher ? <MaterialsPanel /> : <StudentMaterialsPanel />)}
       {currentView === 'uploads' && !isTeacher && <StudentUploadsPanel />}
+      {currentView === 'assignments' && !isTeacher && <StudentAssignmentsView />}
+      {currentView === 'journal' && isTeacher && <TeacherJournalView />}
 
       {currentView === 'dashboard' && <DashboardView />}
 

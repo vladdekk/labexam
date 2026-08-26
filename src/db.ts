@@ -82,6 +82,25 @@ CREATE TABLE IF NOT EXISTS assignments (
 CREATE INDEX IF NOT EXISTS idx_assignments_teacher ON assignments(teacher_id);
 CREATE INDEX IF NOT EXISTS idx_assignments_student ON assignments(student_id);
 
+-- Одна строка на каждую попытку решения задачи — и в самостоятельной
+-- тренировке (тренажёр/каталог/генератор вариантов), и внутри выданной
+-- учителем работы (тогда заполнен assignment_id). Не перезаписывается —
+-- это даёт честную статистику по количеству попыток и ошибок на номер,
+-- а не только факт "решено/не решено".
+CREATE TABLE IF NOT EXISTS solved_tasks (
+  id TEXT PRIMARY KEY,
+  student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  task_id TEXT NOT NULL,
+  task_number INTEGER NOT NULL,
+  topic TEXT,
+  level TEXT NOT NULL,
+  is_correct INTEGER NOT NULL,
+  points_earned INTEGER NOT NULL DEFAULT 0,
+  assignment_id TEXT REFERENCES assignments(id) ON DELETE SET NULL,
+  solved_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_solved_tasks_student ON solved_tasks(student_id);
+
 CREATE TABLE IF NOT EXISTS custom_tasks (
   id TEXT PRIMARY KEY,
   teacher_id TEXT NOT NULL REFERENCES teachers(id) ON DELETE CASCADE,
@@ -145,6 +164,29 @@ addColumnIfMissing("students", "username TEXT");
 addColumnIfMissing("students", "password_hash TEXT");
 addColumnIfMissing("students", "group_id TEXT REFERENCES groups(id) ON DELETE SET NULL");
 addColumnIfMissing("materials", "group_id TEXT REFERENCES groups(id) ON DELETE SET NULL");
+// Привязка материала теории к номеру задания ИЛИ к теме — ровно одно из
+// двух (проверяется в server.ts), для окошек-навигации во вкладке "Теория".
+addColumnIfMissing("materials", "task_number INTEGER");
+addColumnIfMissing("materials", "topic TEXT");
+// 'tasks' — решать задачи из банка в тренажёре (как было изначально);
+// 'file' — свободное задание текстом, ученик сдаёт файлом через "Мои файлы".
+addColumnIfMissing("assignments", "submission_mode TEXT NOT NULL DEFAULT 'tasks'");
+// Сдача (completed=1) больше не значит "финал" — теперь это "на проверке",
+// пока учитель явно не проверит работу (reviewed=1) и не выставит итоговый балл.
+addColumnIfMissing("assignments", "reviewed INTEGER NOT NULL DEFAULT 0");
+addColumnIfMissing("assignments", "reviewed_at TEXT");
+addColumnIfMissing("assignments", "teacher_feedback TEXT");
+addColumnIfMissing("student_uploads", "assignment_id TEXT REFERENCES assignments(id) ON DELETE SET NULL");
+// Файл, который учитель прикладывает к заданию при создании (напр. скан
+// с условиями) — необязателен, один файл на задание.
+addColumnIfMissing("assignments", "attachment_filename TEXT");
+addColumnIfMissing("assignments", "attachment_original_name TEXT");
+addColumnIfMissing("assignments", "attachment_size INTEGER");
+// Файл, который учитель прикладывает при ПРОВЕРКЕ (напр. скан с пометками) —
+// отдельно от файла-задания выше, тоже необязателен.
+addColumnIfMissing("assignments", "review_attachment_filename TEXT");
+addColumnIfMissing("assignments", "review_attachment_original_name TEXT");
+addColumnIfMissing("assignments", "review_attachment_size INTEGER");
 try {
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_students_username ON students(username)");
 } catch {
@@ -169,6 +211,14 @@ export function rowToAssignment(row: any) {
     completedAt: row.completed_at,
     pointsEarned: row.points_earned,
     maxPoints: row.max_points,
+    submissionMode: row.submission_mode || 'tasks',
+    reviewed: !!row.reviewed,
+    reviewedAt: row.reviewed_at,
+    teacherFeedback: row.teacher_feedback || '',
+    attachmentOriginalName: row.attachment_original_name || null,
+    attachmentSize: row.attachment_size || null,
+    reviewAttachmentOriginalName: row.review_attachment_original_name || null,
+    reviewAttachmentSize: row.review_attachment_size || null,
   };
 }
 
@@ -204,6 +254,8 @@ export function rowToMaterial(row: any) {
     uploadedAt: row.uploaded_at,
     groupId: row.group_id || null,
     groupName: row.group_name || null,
+    taskNumber: row.task_number || null,
+    topic: row.topic || null,
   };
 }
 
@@ -216,6 +268,7 @@ export function rowToUpload(row: any) {
     originalName: row.original_name,
     size: row.size,
     uploadedAt: row.uploaded_at,
+    assignmentId: row.assignment_id || null,
   };
 }
 

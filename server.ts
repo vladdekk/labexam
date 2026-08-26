@@ -4,12 +4,12 @@ import path from "path";
 import fs from "fs";
 import multer from "multer";
 import { createServer as createViteServer } from "vite";
-import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
 import { randomUUID } from "crypto";
 import bcrypt from "bcryptjs";
 
 import { db, rowToAssignment, rowToStudent, rowToTask, rowToUpload, rowToGroup, rowToMaterial, ANSWER_PLACEHOLDER } from "./src/db";
+import { MATERIAL_TOPICS } from "./src/constants/examMeta";
 import { authRouter, requireAuth, AuthedRequest } from "./src/auth";
 import { studentAuthRouter, requireStudentAuth, StudentAuthedRequest } from "./src/student-auth";
 
@@ -61,6 +61,26 @@ const ALLOWED_STUDENT_UPLOAD_TYPES = new Set([
 const studentUpload = multer({
   storage: multer.diskStorage({
     destination: STUDENT_UPLOADS_DIR,
+    filename: (_req, file, cb) => cb(null, `${randomUUID()}${path.extname(file.originalname)}`),
+  }),
+  limits: { fileSize: 50 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (!ALLOWED_STUDENT_UPLOAD_TYPES.has(file.mimetype)) {
+      cb(new Error("Разрешены только PDF, фото (jpg/png/heic/webp) и файлы Word"));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+const ASSIGNMENT_ATTACHMENTS_DIR = path.join(process.cwd(), "data", "assignment-attachments");
+if (!fs.existsSync(ASSIGNMENT_ATTACHMENTS_DIR)) fs.mkdirSync(ASSIGNMENT_ATTACHMENTS_DIR, { recursive: true });
+
+// Файл, который учитель прикладывает к заданию при его создании (напр. скан
+// с условиями задачи) — те же форматы, что и у ученических загрузок.
+const assignmentAttachmentUpload = multer({
+  storage: multer.diskStorage({
+    destination: ASSIGNMENT_ATTACHMENTS_DIR,
     filename: (_req, file, cb) => cb(null, `${randomUUID()}${path.extname(file.originalname)}`),
   }),
   limits: { fileSize: 50 * 1024 * 1024 },
@@ -138,6 +158,110 @@ app.get("/api/student/data", requireStudentAuth, (req: StudentAuthedRequest, res
   res.json({ student: rowToStudent(student), assignments, tasks });
 });
 
+// Одна попытка решения задачи — пишется и из самостоятельной тренировки, и
+// из выданной учителем работы (тогда приходит assignmentId). Не блокирует
+// запись, если assignmentId оказался чужим/несуществующим — просто не
+// привязываем попытку к работе, сама попытка всё равно должна сохраниться.
+app.post("/api/student/solved-tasks", requireStudentAuth, (req: StudentAuthedRequest, res) => {
+  const body = req.body || {};
+  const taskNumber = parseInt(String(body.taskNumber), 10);
+  if (!body.taskId || !Number.isInteger(taskNumber)) {
+    res.status(400).json({ error: "Некорректные данные попытки" });
+    return;
+  }
+
+  let assignmentId: string | null = null;
+  if (body.assignmentId) {
+    const owned = db
+      .prepare("SELECT id FROM assignments WHERE id = ? AND student_id = ?")
+      .get(body.assignmentId, req.studentId);
+    if (owned) assignmentId = String(body.assignmentId);
+  }
+
+  db.prepare(`
+    INSERT INTO solved_tasks (id, student_id, task_id, task_number, topic, level, is_correct, points_earned, assignment_id, solved_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    "solved-" + randomUUID(),
+    req.studentId,
+    String(body.taskId),
+    taskNumber,
+    body.topic ? String(body.topic) : null,
+    body.level === "base" ? "base" : "profile",
+    body.isCorrect ? 1 : 0,
+    Number(body.pointsEarned) || 0,
+    assignmentId,
+    new Date().toISOString()
+  );
+
+  res.json({ success: true });
+});
+
+// Общая агрегация статистики ученика — используется и его собственным
+// кабинетом (/api/student/stats), и учительским журналом (/api/students/:id/stats).
+function computeStudentStats(studentId: string) {
+  const perNumberRows = db
+    .prepare(`
+      SELECT
+        task_number,
+        COUNT(DISTINCT CASE WHEN is_correct = 1 THEN task_id END) as solved,
+        COUNT(*) as attempts,
+        SUM(is_correct) as correctAttempts
+      FROM solved_tasks
+      WHERE student_id = ?
+      GROUP BY task_number
+    `)
+    .all(studentId) as any[];
+
+  const perNumber: Record<number, { solved: number; attempts: number; errorRate: number }> = {};
+  perNumberRows.forEach((row) => {
+    perNumber[row.task_number] = {
+      solved: row.solved,
+      attempts: row.attempts,
+      errorRate: row.attempts > 0 ? 1 - row.correctAttempts / row.attempts : 0,
+    };
+  });
+
+  const topicsStudied = (
+    db
+      .prepare("SELECT DISTINCT topic FROM solved_tasks WHERE student_id = ? AND topic IS NOT NULL")
+      .all(studentId) as any[]
+  ).map((r) => r.topic);
+
+  const mockScoreTrend = (
+    db
+      .prepare(`
+        SELECT id, title, score, completed_at, reviewed FROM assignments
+        WHERE student_id = ? AND type = 'mock' AND completed = 1
+        ORDER BY completed_at ASC
+      `)
+      .all(studentId) as any[]
+  ).map((r) => ({
+    id: r.id,
+    title: r.title,
+    score: r.score,
+    completedAt: r.completed_at,
+    reviewed: !!r.reviewed,
+  }));
+
+  // true = хотя бы раз решил верно, false = пробовал, но ни разу верно —
+  // используется в каталоге задач для бейджа "Решено"/"Ошибка" на карточке.
+  const solvedTaskIds: Record<string, boolean> = {};
+  (
+    db
+      .prepare("SELECT task_id, MAX(is_correct) as everCorrect FROM solved_tasks WHERE student_id = ? GROUP BY task_id")
+      .all(studentId) as any[]
+  ).forEach((r) => {
+    solvedTaskIds[r.task_id] = !!r.everCorrect;
+  });
+
+  return { topicsStudied, perNumber, mockScoreTrend, solvedTaskIds };
+}
+
+app.get("/api/student/stats", requireStudentAuth, (req: StudentAuthedRequest, res) => {
+  res.json(computeStudentStats(req.studentId!));
+});
+
 app.put("/api/student/assignments/:id", requireStudentAuth, (req: StudentAuthedRequest, res) => {
   // Тот же смысл, что PUT /api/assignments/:id у учителя, но со своей
   // проверкой владения: ученик может закрыть только СВОЁ задание.
@@ -164,6 +288,38 @@ app.put("/api/student/assignments/:id", requireStudentAuth, (req: StudentAuthedR
   );
   const updated = db.prepare("SELECT * FROM assignments WHERE id = ?").get(req.params.id);
   res.json({ success: true, assignment: rowToAssignment(updated) });
+});
+
+app.get("/api/student/assignments/:id/attachment", requireStudentAuth, (req: StudentAuthedRequest, res) => {
+  const row = db
+    .prepare("SELECT attachment_filename, attachment_original_name FROM assignments WHERE id = ? AND student_id = ?")
+    .get(req.params.id, req.studentId) as any;
+  if (!row || !row.attachment_filename) {
+    res.status(404).json({ error: "Файл не найден" });
+    return;
+  }
+  const filePath = path.join(ASSIGNMENT_ATTACHMENTS_DIR, row.attachment_filename);
+  if (!fs.existsSync(filePath)) {
+    res.status(404).json({ error: "Файл отсутствует на диске" });
+    return;
+  }
+  res.download(filePath, row.attachment_original_name);
+});
+
+app.get("/api/student/assignments/:id/review-attachment", requireStudentAuth, (req: StudentAuthedRequest, res) => {
+  const row = db
+    .prepare("SELECT review_attachment_filename, review_attachment_original_name FROM assignments WHERE id = ? AND student_id = ?")
+    .get(req.params.id, req.studentId) as any;
+  if (!row || !row.review_attachment_filename) {
+    res.status(404).json({ error: "Файл не найден" });
+    return;
+  }
+  const filePath = path.join(ASSIGNMENT_ATTACHMENTS_DIR, row.review_attachment_filename);
+  if (!fs.existsSync(filePath)) {
+    res.status(404).json({ error: "Файл отсутствует на диске" });
+    return;
+  }
+  res.download(filePath, row.review_attachment_original_name);
 });
 
 app.get("/api/student/materials", requireStudentAuth, (req: StudentAuthedRequest, res) => {
@@ -218,18 +374,42 @@ app.post("/api/student/uploads", requireStudentAuth, (req: StudentAuthedRequest,
       res.status(400).json({ error: "Файл не передан" });
       return;
     }
+
+    // Необязательная привязка к домашке в file-режиме — сдача этого файла
+    // и есть сдача работы: помечаем assignment как сданную (на проверке).
+    let assignmentId: string | null = null;
+    if (req.body.assignmentId) {
+      const assignment = db
+        .prepare("SELECT id FROM assignments WHERE id = ? AND student_id = ? AND submission_mode = 'file'")
+        .get(req.body.assignmentId, req.studentId);
+      if (!assignment) {
+        fs.unlink(file.path, () => {});
+        res.status(400).json({ error: "Работа не найдена" });
+        return;
+      }
+      assignmentId = String(req.body.assignmentId);
+    }
+
     const category = req.body.category === "note" ? "note" : "homework";
     const title = String(req.body.title || file.originalname).trim();
     const id = "upload-" + randomUUID();
+    const uploadedAt = new Date().toISOString();
 
-    db.prepare(`
-      INSERT INTO student_uploads (id, student_id, category, title, filename, original_name, size, uploaded_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, req.studentId, category, title, file.filename, file.originalname, file.size, new Date().toISOString());
+    const tx = db.transaction(() => {
+      db.prepare(`
+        INSERT INTO student_uploads (id, student_id, category, title, filename, original_name, size, uploaded_at, assignment_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(id, req.studentId, category, title, file.filename, file.originalname, file.size, uploadedAt, assignmentId);
+
+      if (assignmentId) {
+        db.prepare("UPDATE assignments SET completed = 1, completed_at = ? WHERE id = ?").run(uploadedAt, assignmentId);
+      }
+    });
+    tx();
 
     res.json({
       success: true,
-      upload: { id, studentId: req.studentId, category, title, originalName: file.originalname, size: file.size, uploadedAt: new Date().toISOString() },
+      upload: { id, studentId: req.studentId, category, title, originalName: file.originalname, size: file.size, uploadedAt, assignmentId },
     });
   });
 });
@@ -557,6 +737,38 @@ function resolveGroupIdForTeacher(teacherId: string, rawGroupId: any): { ok: tru
   return { ok: true, groupId };
 }
 
+// Материал теории привязывается ЛИБО к номеру задания (1-19), ЛИБО к теме
+// из фиксированного списка — никогда к обоим сразу.
+// Без объединения по дискриминанту (в проекте выключен strictNullChecks,
+// а без него TS ненадёжно сужает такие типы) — просто плоский результат,
+// где error !== null означает отказ.
+function resolveMaterialTagging(
+  rawTaskNumber: any,
+  rawTopic: any
+): { taskNumber: number | null; topic: string | null; error: string | null } {
+  const hasNumber = rawTaskNumber !== undefined && rawTaskNumber !== null && String(rawTaskNumber).trim() !== "";
+  const hasTopic = rawTopic !== undefined && rawTopic !== null && String(rawTopic).trim() !== "";
+
+  if (hasNumber && hasTopic) {
+    return { taskNumber: null, topic: null, error: "Материал можно привязать либо к номеру задания, либо к теме — не к обоим" };
+  }
+  if (hasNumber) {
+    const n = parseInt(String(rawTaskNumber), 10);
+    if (!Number.isInteger(n) || n < 1 || n > 19) {
+      return { taskNumber: null, topic: null, error: "Номер задания должен быть от 1 до 19" };
+    }
+    return { taskNumber: n, topic: null, error: null };
+  }
+  if (hasTopic) {
+    const topic = String(rawTopic).trim();
+    if (!MATERIAL_TOPICS.includes(topic as any)) {
+      return { taskNumber: null, topic: null, error: "Неизвестная тема" };
+    }
+    return { taskNumber: null, topic, error: null };
+  }
+  return { taskNumber: null, topic: null, error: null };
+}
+
 app.post("/api/materials", (req: AuthedRequest, res) => {
   materialsUpload.single("file")(req as any, res as any, (err: any) => {
     if (err) {
@@ -580,14 +792,31 @@ app.post("/api/materials", (req: AuthedRequest, res) => {
       res.status(400).json({ error: "Группа не найдена" });
       return;
     }
+    const tagging = resolveMaterialTagging(req.body.taskNumber, req.body.topic);
+    if (tagging.error) {
+      fs.unlink(file.path, () => {});
+      res.status(400).json({ error: tagging.error });
+      return;
+    }
     const title = String(req.body.title || file.originalname).trim();
     const id = "material-" + randomUUID();
     const uploadedAt = new Date().toISOString();
 
     db.prepare(`
-      INSERT INTO materials (id, category, title, filename, original_name, size, uploaded_at, group_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, category, title, file.filename, file.originalname, file.size, uploadedAt, groupResolution.groupId);
+      INSERT INTO materials (id, category, title, filename, original_name, size, uploaded_at, group_id, task_number, topic)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      category,
+      title,
+      file.filename,
+      file.originalname,
+      file.size,
+      uploadedAt,
+      groupResolution.groupId,
+      tagging.taskNumber,
+      tagging.topic
+    );
 
     const created = db.prepare(`${MATERIALS_SELECT} WHERE m.id = ?`).get(id);
     res.json({ success: true, material: rowToMaterial(created) });
@@ -625,6 +854,15 @@ app.put("/api/materials/:id", (req: AuthedRequest, res) => {
     }
     sets.push("group_id = ?");
     params.push(groupResolution.groupId);
+  }
+  if ("taskNumber" in body || "topic" in body) {
+    const tagging = resolveMaterialTagging(body.taskNumber, body.topic);
+    if (tagging.error) {
+      res.status(400).json({ error: tagging.error });
+      return;
+    }
+    sets.push("task_number = ?", "topic = ?");
+    params.push(tagging.taskNumber, tagging.topic);
   }
 
   if (sets.length === 0) {
@@ -845,6 +1083,17 @@ app.post("/api/students/:id/reset-password", (req: AuthedRequest, res) => {
   res.json({ success: true, credentials: { username, password } });
 });
 
+app.get("/api/students/:id/stats", (req: AuthedRequest, res) => {
+  const student = db
+    .prepare("SELECT id FROM students WHERE id = ? AND teacher_id = ?")
+    .get(req.params.id, req.teacherId);
+  if (!student) {
+    res.status(404).json({ error: "Ученик не найден" });
+    return;
+  }
+  res.json(computeStudentStats(req.params.id));
+});
+
 app.get("/api/students/:id/uploads", (req: AuthedRequest, res) => {
   const student = db
     .prepare("SELECT id FROM students WHERE id = ? AND teacher_id = ?")
@@ -895,92 +1144,206 @@ app.delete("/api/students/:id", (req: AuthedRequest, res) => {
   res.json({ success: true });
 });
 
+// multipart: учитель может (необязательно) приложить файл к заданию —
+// поэтому JSON-тело здесь не годится, studentIds/taskIds приходят как
+// JSON-строки внутри полей формы.
 app.post("/api/assignments", (req: AuthedRequest, res) => {
-  const { studentIds, title, description, type, taskIds, deadline } = req.body;
-
-  if (!studentIds || !Array.isArray(studentIds) || studentIds.length === 0) {
-    res.status(400).json({ error: "Не выбраны ученики" });
-    return;
-  }
-  if (!title || title.trim() === "") {
-    res.status(400).json({ error: "Укажите название работы" });
-    return;
-  }
-  if (!taskIds || !Array.isArray(taskIds) || taskIds.length === 0) {
-    res.status(400).json({ error: "Добавьте хотя бы одну задачу" });
-    return;
-  }
-
-  // Make sure every studentId actually belongs to this teacher.
-  const ownedStudents = new Set(
-    (db.prepare("SELECT id FROM students WHERE teacher_id = ?").all(req.teacherId) as any[]).map(
-      (s) => s.id
-    )
-  );
-  const invalid = studentIds.filter((id: string) => !ownedStudents.has(id));
-  if (invalid.length > 0) {
-    res.status(403).json({ error: "Один или несколько учеников вам не принадлежат" });
-    return;
-  }
-
-  const insert = db.prepare(`
-    INSERT INTO assignments
-      (id, teacher_id, student_id, title, description, type, task_ids, deadline, assigned_at, max_points)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const assignedAt = new Date().toISOString();
-  const created: any[] = [];
-  const tx = db.transaction(() => {
-    for (const studentId of studentIds) {
-      const id = "assign-" + randomUUID();
-      insert.run(
-        id,
-        req.teacherId,
-        studentId,
-        title.trim(),
-        description ? description.trim() : "",
-        type || "homework",
-        JSON.stringify(taskIds),
-        deadline || null,
-        assignedAt,
-        taskIds.length
-      );
-      const row = db.prepare("SELECT * FROM assignments WHERE id = ?").get(id);
-      created.push(rowToAssignment(row));
+  assignmentAttachmentUpload.single("attachment")(req as any, res as any, (uploadErr: any) => {
+    if (uploadErr) {
+      res.status(400).json({ error: uploadErr.message || "Не удалось загрузить файл" });
+      return;
     }
-  });
-  tx();
 
-  res.json({ success: true, assignments: created });
+    const file = (req as any).file; // необязателен
+    const cleanupFile = () => {
+      if (file) fs.unlink(file.path, () => {});
+    };
+
+    let studentIds: string[];
+    let taskIds: string[];
+    try {
+      studentIds = JSON.parse(req.body.studentIds || "[]");
+      taskIds = JSON.parse(req.body.taskIds || "[]");
+    } catch {
+      cleanupFile();
+      res.status(400).json({ error: "Некорректные данные формы" });
+      return;
+    }
+    const { title, description, type, deadline, submissionMode } = req.body;
+    const mode = submissionMode === "file" ? "file" : "tasks";
+
+    if (!studentIds || !Array.isArray(studentIds) || studentIds.length === 0) {
+      cleanupFile();
+      res.status(400).json({ error: "Не выбраны ученики" });
+      return;
+    }
+    if (!title || !title.trim()) {
+      cleanupFile();
+      res.status(400).json({ error: "Укажите название работы" });
+      return;
+    }
+    if (mode === "tasks") {
+      if (!taskIds || !Array.isArray(taskIds) || taskIds.length === 0) {
+        cleanupFile();
+        res.status(400).json({ error: "Добавьте хотя бы одну задачу" });
+        return;
+      }
+    } else if (!description || !description.trim()) {
+      cleanupFile();
+      res.status(400).json({ error: "Опишите, что нужно сдать" });
+      return;
+    }
+
+    // Make sure every studentId actually belongs to this teacher.
+    const ownedStudents = new Set(
+      (db.prepare("SELECT id FROM students WHERE teacher_id = ?").all(req.teacherId) as any[]).map(
+        (s) => s.id
+      )
+    );
+    const invalid = studentIds.filter((id: string) => !ownedStudents.has(id));
+    if (invalid.length > 0) {
+      cleanupFile();
+      res.status(403).json({ error: "Один или несколько учеников вам не принадлежат" });
+      return;
+    }
+
+    const effectiveTaskIds = mode === "file" ? [] : taskIds;
+
+    const insert = db.prepare(`
+      INSERT INTO assignments
+        (id, teacher_id, student_id, title, description, type, task_ids, deadline, assigned_at, max_points, submission_mode, attachment_filename, attachment_original_name, attachment_size)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const assignedAt = new Date().toISOString();
+    const created: any[] = [];
+    const tx = db.transaction(() => {
+      for (const studentId of studentIds) {
+        const id = "assign-" + randomUUID();
+        insert.run(
+          id,
+          req.teacherId,
+          studentId,
+          title.trim(),
+          description ? description.trim() : "",
+          type || "homework",
+          JSON.stringify(effectiveTaskIds),
+          deadline || null,
+          assignedAt,
+          effectiveTaskIds.length,
+          mode,
+          file ? file.filename : null,
+          file ? file.originalname : null,
+          file ? file.size : null
+        );
+        const row = db.prepare("SELECT * FROM assignments WHERE id = ?").get(id);
+        created.push(rowToAssignment(row));
+      }
+    });
+    tx();
+
+    res.json({ success: true, assignments: created });
+  });
 });
 
-app.put("/api/assignments/:id", (req: AuthedRequest, res) => {
-  const existing: any = db
-    .prepare("SELECT * FROM assignments WHERE id = ? AND teacher_id = ?")
-    .get(req.params.id, req.teacherId);
-  if (!existing) {
-    res.status(404).json({ error: "Работа не найдена" });
+app.get("/api/assignments/:id/attachment", (req: AuthedRequest, res) => {
+  const row = db
+    .prepare("SELECT attachment_filename, attachment_original_name FROM assignments WHERE id = ? AND teacher_id = ?")
+    .get(req.params.id, req.teacherId) as any;
+  if (!row || !row.attachment_filename) {
+    res.status(404).json({ error: "Файл не найден" });
     return;
   }
+  const filePath = path.join(ASSIGNMENT_ATTACHMENTS_DIR, row.attachment_filename);
+  if (!fs.existsSync(filePath)) {
+    res.status(404).json({ error: "Файл отсутствует на диске" });
+    return;
+  }
+  res.download(filePath, row.attachment_original_name);
+});
 
-  const body = req.body || {};
-  db.prepare(
-    `UPDATE assignments SET
-      score = ?, points_earned = ?, student_answers = ?, task_states = ?,
-      completed = 1, completed_at = ?
-     WHERE id = ?`
-  ).run(
-    body.score ?? existing.score,
-    body.pointsEarned ?? existing.points_earned,
-    JSON.stringify(body.studentAnswers ?? JSON.parse(existing.student_answers)),
-    JSON.stringify(body.taskStates ?? JSON.parse(existing.task_states)),
-    new Date().toISOString(),
-    req.params.id
-  );
+// Проверка учителем сданной работы: выставляет финальный балл, комментарий
+// и, необязательно, файл с проверенной/размеченной работой. multipart —
+// как и создание задания, файл необязателен. Ответы/авто-результаты
+// (student_answers, task_states) не трогает — это детализация, которую
+// учитель просматривает, а не переписывает.
+app.put("/api/assignments/:id", (req: AuthedRequest, res) => {
+  assignmentAttachmentUpload.single("reviewAttachment")(req as any, res as any, (uploadErr: any) => {
+    if (uploadErr) {
+      res.status(400).json({ error: uploadErr.message || "Не удалось загрузить файл" });
+      return;
+    }
 
-  const updated = db.prepare("SELECT * FROM assignments WHERE id = ?").get(req.params.id);
-  res.json({ success: true, assignment: rowToAssignment(updated) });
+    const file = (req as any).file; // необязателен
+    const cleanupFile = () => {
+      if (file) fs.unlink(file.path, () => {});
+    };
+
+    const existing: any = db
+      .prepare("SELECT * FROM assignments WHERE id = ? AND teacher_id = ?")
+      .get(req.params.id, req.teacherId);
+    if (!existing) {
+      cleanupFile();
+      res.status(404).json({ error: "Работа не найдена" });
+      return;
+    }
+    if (!existing.completed) {
+      cleanupFile();
+      res.status(400).json({ error: "Ученик ещё не сдал эту работу" });
+      return;
+    }
+
+    const body = req.body || {};
+
+    // Старый файл проверки (если это повторная проверка с новым файлом) —
+    // не оставляем сиротой на диске.
+    if (file && existing.review_attachment_filename) {
+      fs.unlink(path.join(ASSIGNMENT_ATTACHMENTS_DIR, existing.review_attachment_filename), () => {});
+    }
+
+    db.prepare(
+      `UPDATE assignments SET
+        score = ?, teacher_feedback = ?, reviewed = 1, reviewed_at = ?
+        ${file ? ", review_attachment_filename = ?, review_attachment_original_name = ?, review_attachment_size = ?" : ""}
+       WHERE id = ?`
+    ).run(
+      ...(file
+        ? [
+            body.score ?? existing.score,
+            body.teacherFeedback ?? existing.teacher_feedback,
+            new Date().toISOString(),
+            file.filename,
+            file.originalname,
+            file.size,
+            req.params.id,
+          ]
+        : [
+            body.score ?? existing.score,
+            body.teacherFeedback ?? existing.teacher_feedback,
+            new Date().toISOString(),
+            req.params.id,
+          ])
+    );
+
+    const updated = db.prepare("SELECT * FROM assignments WHERE id = ?").get(req.params.id);
+    res.json({ success: true, assignment: rowToAssignment(updated) });
+  });
+});
+
+app.get("/api/assignments/:id/review-attachment", (req: AuthedRequest, res) => {
+  const row = db
+    .prepare("SELECT review_attachment_filename, review_attachment_original_name FROM assignments WHERE id = ? AND teacher_id = ?")
+    .get(req.params.id, req.teacherId) as any;
+  if (!row || !row.review_attachment_filename) {
+    res.status(404).json({ error: "Файл не найден" });
+    return;
+  }
+  const filePath = path.join(ASSIGNMENT_ATTACHMENTS_DIR, row.review_attachment_filename);
+  if (!fs.existsSync(filePath)) {
+    res.status(404).json({ error: "Файл отсутствует на диске" });
+    return;
+  }
+  res.download(filePath, row.review_attachment_original_name);
 });
 
 app.delete("/api/assignments/:id", (req: AuthedRequest, res) => {
@@ -994,97 +1357,6 @@ app.delete("/api/assignments/:id", (req: AuthedRequest, res) => {
   res.json({ success: true });
 });
 
-// --- Very small in-memory rate limiter for the Gemini-backed endpoint ---
-// Not a substitute for a real limiter (e.g. `express-rate-limit` + Redis) in production
-// with multiple server instances, but stops a single misbehaving client from burning
-// your API quota, which the old unauthenticated endpoint had zero protection against.
-const parseCallsByTeacher = new Map<string, number[]>();
-const PARSE_LIMIT = 10; // requests
-const PARSE_WINDOW_MS = 60 * 60 * 1000; // per hour
-
-function isRateLimited(teacherId: string): boolean {
-  const now = Date.now();
-  const calls = (parseCallsByTeacher.get(teacherId) || []).filter((t) => now - t < PARSE_WINDOW_MS);
-  calls.push(now);
-  parseCallsByTeacher.set(teacherId, calls);
-  return calls.length > PARSE_LIMIT;
-}
-
-app.post("/api/parse-pdf", async (req: AuthedRequest, res) => {
-  try {
-    if (isRateLimited(req.teacherId!)) {
-      res.status(429).json({ error: "Слишком много запросов на распознавание. Попробуйте через час." });
-      return;
-    }
-
-    const { text, targetLevel } = req.body;
-    if (!text || text.trim() === "") {
-      res.status(400).json({ error: "Вставьте скопированный из PDF текст задач" });
-      return;
-    }
-
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      res.status(500).json({ error: "GEMINI_API_KEY не задан в настройках Secrets. Пропишите валидный ключ." });
-      return;
-    }
-
-    const ai = new GoogleGenAI({ apiKey, httpOptions: { headers: { "User-Agent": "aistudio-build" } } });
-
-    const levelDescription =
-      targetLevel === "base" ? "базового уровня ЕГЭ по математике" : "профильного уровня ЕГЭ по математике";
-
-    const prompt = `Ты — профессиональный ментор и методист ЕГЭ по математике. Извлеки и структурируй текстовые задачи из следующего скопированного из PDF-файла текста. Текст может быть загрязнен OCR-ошибками, отсутствием нормальных абзацев или переносов. Исправь формулы, сделай их читаемыми, составь четкие пошаговые пояснения решений.
-Задачи должны соответствовать уровню: ${levelDescription}.
-
-Текст для парсинга:
-${text}
-`;
-
-    const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
-      contents: prompt,
-      config: {
-        systemInstruction:
-          "Ты — эксперт ЕГЭ по математике. Твоя единственная цель — находить задачи в грязном тексте, исправлять опечатки, грамотно вычислять правильные ответы и пошагово их расписывать. Возвращай строго массив объектов в предписанном JSON-формате.",
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              number: { type: Type.INTEGER, description: "Номер задания из современного ЕГЭ по математике (1-21) на основе содержания задачи." },
-              level: { type: Type.STRING, enum: ["base", "profile"], description: "Уровень сложности ('base' или 'profile')" },
-              section: { type: Type.STRING, enum: ["part1", "part2"], description: "Часть ('part1' для кратких числовых ответов, 'part2' для развернутых)" },
-              title: { type: Type.STRING, description: "Официальное говорящее название темы, например: 'Задание 5: Простая вероятность'" },
-              topic: { type: Type.STRING, description: "Уточняющий подраздел математики" },
-              points: { type: Type.INTEGER, description: "Количество баллов за верное решение (обычно 1 для part1, 2-4 для part2)" },
-              question: { type: Type.STRING, description: "Полное и аккуратное условие вопроса на русском языке." },
-              correctAnswer: { type: Type.STRING, description: "Точный результат или ответ (например '0.8', '5', или 'cos x = 1/2' для части 2)" },
-              explanation: { type: Type.STRING, description: "Понятное, кристально чистое решение шаг за шагом на русском языке." },
-              difficulty: { type: Type.STRING, enum: ["easy", "medium", "hard"], description: "Оценочная трудность задачи" },
-            },
-            required: ["number", "level", "section", "title", "topic", "points", "question", "correctAnswer", "explanation", "difficulty"],
-          },
-        },
-      },
-    });
-
-    const responseText = response.text;
-    if (!responseText) throw new Error("Empty response from Gemini");
-
-    const parsedTasks = JSON.parse(responseText.trim());
-    const populated = parsedTasks.map((t: any, index: number) => ({
-      ...t,
-      id: `ai_extracted_${Date.now()}_${index}`,
-    }));
-
-    res.json({ success: true, tasks: populated });
-  } catch (error: any) {
-    console.error("Gemini parse failed:", error);
-    res.status(500).json({ error: error.message || "Не удалось обработать и распознать текст задач" });
-  }
-});
 
 // --- Vite dev-server / static files ---
 const startServer = async () => {

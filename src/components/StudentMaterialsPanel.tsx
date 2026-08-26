@@ -3,7 +3,8 @@
  * MaterialsPanel.tsx, но только для чтения (без загрузки/удаления) и с
  * фильтрацией по группе ученика на сервере (см. GET /api/student/materials).
  */
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { examTaskNames, MATERIAL_TOPICS } from "../constants/examMeta";
 
 interface Material {
   id: string;
@@ -12,6 +13,8 @@ interface Material {
   originalName: string;
   size: number;
   uploadedAt: string;
+  taskNumber: number | null;
+  topic: string | null;
 }
 
 const CATEGORIES: { key: string; label: string }[] = [
@@ -20,6 +23,18 @@ const CATEGORIES: { key: string; label: string }[] = [
   { key: "mock_exams", label: "Варианты пробников" },
   { key: "other", label: "Другое" },
 ];
+
+type TagValue = string;
+function decodeTag(value: TagValue): { taskNumber: number | ""; topic: string } {
+  if (value.startsWith("num:")) return { taskNumber: Number(value.slice(4)), topic: "" };
+  if (value.startsWith("topic:")) return { taskNumber: "", topic: value.slice(6) };
+  return { taskNumber: "", topic: "" };
+}
+function tagLabel(m: Material): string {
+  if (m.taskNumber) return `№${m.taskNumber}`;
+  if (m.topic) return m.topic;
+  return "";
+}
 
 function formatSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`;
@@ -34,6 +49,7 @@ export const StudentMaterialsPanel: React.FC = () => {
   const [activeCategory, setActiveCategory] = useState(CATEGORIES[0].key);
   const [materials, setMaterials] = useState<Material[]>([]);
   const [loading, setLoading] = useState(false);
+  const [tileFilter, setTileFilter] = useState<TagValue>("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -51,6 +67,16 @@ export const StudentMaterialsPanel: React.FC = () => {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    setTileFilter("");
+  }, [activeCategory]);
+
+  const visibleMaterials = useMemo(() => {
+    if (activeCategory !== "theory" || !tileFilter) return materials;
+    const { taskNumber, topic } = decodeTag(tileFilter);
+    return materials.filter((m) => (taskNumber ? m.taskNumber === taskNumber : m.topic === topic));
+  }, [materials, activeCategory, tileFilter]);
 
   return (
     <div className="p-4 max-w-4xl mx-auto space-y-5">
@@ -72,20 +98,87 @@ export const StudentMaterialsPanel: React.FC = () => {
         ))}
       </div>
 
+      {activeCategory === "theory" && (
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <h3 className="text-xs font-black uppercase text-slate-400 tracking-wider">По номеру задания</h3>
+            <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-1.5">
+              {Array.from({ length: 19 }, (_, i) => i + 1).map((num) => {
+                const tag = `num:${num}`;
+                const isActive = tileFilter === tag;
+                return (
+                  <button
+                    key={tag}
+                    onClick={() => setTileFilter(isActive ? "" : tag)}
+                    title={examTaskNames[num]}
+                    className={`p-2 rounded-xl border text-center transition-colors ${
+                      isActive
+                        ? "bg-indigo-600 border-indigo-600 text-white"
+                        : "bg-white border-slate-200 hover:border-slate-300 text-slate-700"
+                    }`}
+                  >
+                    <div className="text-xs font-black">№{num}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <h3 className="text-xs font-black uppercase text-slate-400 tracking-wider">По теме</h3>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+              {MATERIAL_TOPICS.map((t) => {
+                const tag = `topic:${t}`;
+                const isActive = tileFilter === tag;
+                return (
+                  <button
+                    key={tag}
+                    onClick={() => setTileFilter(isActive ? "" : tag)}
+                    className={`p-3 rounded-xl border text-left transition-colors ${
+                      isActive
+                        ? "bg-indigo-600 border-indigo-600 text-white"
+                        : "bg-white border-slate-200 hover:border-slate-300 text-slate-700"
+                    }`}
+                  >
+                    <div className="text-xs font-bold">{t}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {tileFilter && (
+            <button
+              onClick={() => setTileFilter("")}
+              className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800"
+            >
+              ✕ Сбросить фильтр — показать все материалы теории
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="space-y-2">
         {loading && <div className="text-sm text-slate-400">Загрузка списка...</div>}
-        {!loading && materials.length === 0 && (
+        {!loading && visibleMaterials.length === 0 && (
           <div className="text-sm text-slate-400 text-center py-8 bg-slate-50 rounded-xl">
-            В этом разделе пока ничего нет
+            {tileFilter ? "В этом окошке пока ничего нет" : "В этом разделе пока ничего нет"}
           </div>
         )}
-        {materials.map((m) => (
+        {visibleMaterials.map((m) => (
           <div
             key={m.id}
             className="flex items-center justify-between gap-3 bg-white border border-slate-150 rounded-xl px-4 py-3"
           >
             <div className="min-w-0">
-              <div className="text-sm font-semibold text-slate-800 truncate">{m.title}</div>
+              <div className="text-sm font-semibold text-slate-800 truncate">
+                {m.title}
+                {tagLabel(m) && (
+                  <span className="ml-1.5 px-1.5 py-0.5 bg-indigo-50 text-indigo-700 text-[9px] font-bold rounded uppercase align-middle">
+                    {tagLabel(m)}
+                  </span>
+                )}
+              </div>
               <div className="text-[11px] text-slate-400">
                 {formatSize(m.size)} · загружено {formatDate(m.uploadedAt)}
               </div>

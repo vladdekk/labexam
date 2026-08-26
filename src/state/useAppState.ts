@@ -66,6 +66,17 @@ const [bankSize, setBankSize] = useState(0);
     }
   };
 
+  const fetchStudentStats = async () => {
+    try {
+      const res = await fetch('/api/student/stats', { credentials: 'include' });
+      if (res.ok) {
+        setStudentStats(await res.json());
+      }
+    } catch (e) {
+      console.error("Error fetching student stats:", e);
+    }
+  };
+
   const fetchGroups = async () => {
     try {
       const res = await fetch('/api/groups', { credentials: 'include' });
@@ -148,34 +159,15 @@ const [bankSize, setBankSize] = useState(0);
     return { name: "Владислав", isLoggedIn: true, level: "profile", streak: 5 };
   });
 
-  const [solvedHistory, setSolvedHistory] = useState<{ id: string; number: number; level: 'profile' | 'base'; isCorrect: boolean; isPart2?: boolean; pointsEarned?: number }[]>(() => {
-    const saved = localStorage.getItem('ege_master_solved');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) {}
-    }
-    // Pro-populate history so the analytics page works right away for visual flair
-    return [
-      { id: "p1", number: 1, level: "profile", isCorrect: true },
-      { id: "p2", number: 2, level: "profile", isCorrect: true },
-      { id: "p4", number: 4, level: "profile", isCorrect: true },
-      { id: "p6", number: 6, level: "profile", isCorrect: false },
-      { id: "p8", number: 8, level: "profile", isCorrect: true },
-      { id: "b1", number: 1, level: "base", isCorrect: true },
-      { id: "b2", number: 2, level: "base", isCorrect: true }
-    ];
-  });
-
-  const [trialHistory, setTrialHistory] = useState<{ id: string; date: string; level: 'profile' | 'base'; score: number; total: number; correct: number }[]>(() => {
-    const saved = localStorage.getItem('ege_master_trials');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) {}
-    }
-    return [
-      { id: "tr1", date: "12 мая 2026", level: "profile", score: 52, total: 12, correct: 6 },
-      { id: "tr2", date: "24 мая 2026", level: "profile", score: 61, total: 12, correct: 8 },
-      { id: "tr3", date: "08 июня 2026", level: "profile", score: 78, total: 12, correct: 10 }
-    ];
-  });
+  // Реальная статистика ученика (решённые задачи + пробники от учителя) —
+  // считается на сервере из solved_tasks/assignments, не в localStorage.
+  // См. fetchStudentStats().
+  const [studentStats, setStudentStats] = useState<{
+    topicsStudied: string[];
+    perNumber: Record<number, { solved: number; attempts: number; errorRate: number }>;
+    mockScoreTrend: { id: string; title: string; score: number; completedAt: string; reviewed: boolean }[];
+    solvedTaskIds: Record<string, boolean>;
+  } | null>(null);
 
   const [bookmarkedTasks, setBookmarkedTasks] = useState<string[]>(() => {
     const saved = localStorage.getItem('ege_master_bookmarks');
@@ -190,13 +182,6 @@ const [bankSize, setBankSize] = useState(0);
     localStorage.setItem('ege_master_user', JSON.stringify(user));
   }, [user]);
 
-  useEffect(() => {
-    localStorage.setItem('ege_master_solved', JSON.stringify(solvedHistory));
-  }, [solvedHistory]);
-
-  useEffect(() => {
-    localStorage.setItem('ege_master_trials', JSON.stringify(trialHistory));
-  }, [trialHistory]);
 
   useEffect(() => {
     localStorage.setItem('ege_master_bookmarks', JSON.stringify(bookmarkedTasks));
@@ -215,6 +200,7 @@ const [bankSize, setBankSize] = useState(0);
           setUser(prev => ({ ...prev, name: data.student.name, isLoggedIn: true }));
           setCurrentView('dashboard');
           fetchStudentDB();
+          fetchStudentStats();
         }
       })
       .catch(() => {});
@@ -347,6 +333,7 @@ const [bankSize, setBankSize] = useState(0);
     setCurrentView('dashboard');
     triggerNotification(`Добро пожаловать, ${student.name}!`);
     fetchStudentDB();
+    fetchStudentStats();
   };
 
   const handleRemoveStudent = async (id: string) => {
@@ -368,14 +355,25 @@ const [bankSize, setBankSize] = useState(0);
     type: 'homework' | 'mock' | 'practice';
     taskIds: string[];
     deadline?: string;
+    submissionMode: 'tasks' | 'file';
+    attachment?: File | null;
   }) => {
     try {
+      const formData = new FormData();
+      formData.append('studentIds', JSON.stringify(payload.studentIds));
+      formData.append('title', payload.title);
+      formData.append('description', payload.description || '');
+      formData.append('type', payload.type);
+      formData.append('taskIds', JSON.stringify(payload.taskIds));
+      if (payload.deadline) formData.append('deadline', payload.deadline);
+      formData.append('submissionMode', payload.submissionMode);
+      if (payload.attachment) formData.append('attachment', payload.attachment);
+
       const res = await fetch('/api/assignments', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  credentials: 'include',
-  body: JSON.stringify(payload)
-});
+        method: 'POST',
+        credentials: 'include',
+        body: formData, // без Content-Type — браузер сам проставит multipart/form-data с boundary
+      });
       if (res.ok) {
         triggerNotification("Работа успешно создана и выдана ученикам!");
         fetchDB();
@@ -402,6 +400,32 @@ const [bankSize, setBankSize] = useState(0);
     }
   };
 
+  const handleReviewAssignment = async (id: string, payload: { score: number; teacherFeedback: string; attachment?: File | null }) => {
+    try {
+      const formData = new FormData();
+      formData.append('score', String(payload.score));
+      formData.append('teacherFeedback', payload.teacherFeedback);
+      if (payload.attachment) formData.append('reviewAttachment', payload.attachment);
+
+      const res = await fetch(`/api/assignments/${id}`, {
+        method: 'PUT',
+        credentials: 'include',
+        body: formData, // без Content-Type — браузер сам проставит multipart/form-data с boundary
+      });
+      if (res.ok) {
+        triggerNotification("Работа проверена, ученик увидит оценку и комментарий");
+        fetchDB();
+        return true;
+      } else {
+        const err = await res.json();
+        triggerNotification(err.error || "Не удалось сохранить проверку");
+      }
+    } catch (e) {
+      triggerNotification("Ошибка связи с сервером при проверке работы");
+    }
+    return false;
+  };
+
   const initiateAssignmentSimulator = (assign: any) => {
     setActiveAssignmentId(assign.id);
     setSimulatorMode('exam');
@@ -420,7 +444,7 @@ const [bankSize, setBankSize] = useState(0);
   };
 
   // --- UI Routing States ---
-  const [currentView, setCurrentView] = useState<'landing' | 'dashboard' | 'catalog' | 'simulator' | 'taskEditor' | 'materials' | 'uploads'>('landing');
+  const [currentView, setCurrentView] = useState<'landing' | 'dashboard' | 'catalog' | 'simulator' | 'taskEditor' | 'materials' | 'uploads' | 'assignments' | 'journal'>('landing');
   const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
   const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
   const [authRole, setAuthRole] = useState<'teacher' | 'student'>('teacher');
@@ -741,6 +765,27 @@ const handleAuthSubmit = async (e: React.FormEvent) => {
     triggerNotification(`Запущена тренировка по теме: №${num}. ${examTaskNames[num] || ''}`);
   };
 
+  // Пишет одну попытку решения на сервер (solved_tasks) и обновляет
+  // агрегированную статистику дашборда. Fire-and-forget — не блокирует UI.
+  const recordSolvedTask = (task: Task, isCorrect: boolean, pointsEarned: number) => {
+    fetch('/api/student/solved-tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
+        taskId: task.id,
+        taskNumber: task.number,
+        topic: task.topic,
+        level: user.level,
+        isCorrect,
+        pointsEarned,
+        assignmentId: activeAssignmentId || undefined,
+      }),
+    })
+      .then(() => fetchStudentStats())
+      .catch(() => {});
+  };
+
   const submitAnswer = (taskId: string, answer: string) => {
     const task = examTasks.find(t => t.id === taskId);
     if (!task) return;
@@ -754,16 +799,7 @@ const handleAuthSubmit = async (e: React.FormEvent) => {
       [taskId]: { checked: true, isCorrect }
     }));
 
-    // Record to persistent solvedHistory if not already successfully solved today
-    setSolvedHistory(prev => {
-      // Prevent duplicate successful counts
-      const alreadySolved = prev.some(h => h.id === taskId && h.isCorrect);
-      if (alreadySolved && !isCorrect) return prev; // keep the positive score
-      return [
-        ...prev.filter(item => item.id !== taskId || item.isCorrect), // remove stale record
-        { id: taskId, number: task.number, level: user.level, isCorrect }
-      ];
-    });
+    recordSolvedTask(task, isCorrect, isCorrect ? task.points : 0);
 
     triggerNotification(isCorrect ? "Ответ правильный! Отличная работа." : "Неверный ответ. Ознакомься с решением ниже.");
   };
@@ -773,11 +809,7 @@ const handleAuthSubmit = async (e: React.FormEvent) => {
     const task = examTasks.find(t => t.id === taskId);
     if (!task) return;
 
-    // Save part2 grade into solved history
-    setSolvedHistory(prev => [
-      ...prev.filter(item => item.id !== taskId),
-      { id: taskId, number: task.number, level: user.level, isCorrect: score > 0, isPart2: true, pointsEarned: score }
-    ]);
+    recordSolvedTask(task, score > 0, score);
     triggerNotification(`Оценка ${score} баллов сохранена`);
   };
 
@@ -842,21 +874,9 @@ const handleAuthSubmit = async (e: React.FormEvent) => {
       totalPoints: earnedPrimaryPoints
     });
 
-    // Write to trialHistory
+    // Increment user streak on exams completed
     const isExamMode = simulatorMode === 'exam';
     if (isExamMode) {
-      setTrialHistory(prev => [
-        ...prev,
-        {
-          id: `tr_${Date.now()}`,
-          date: new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }),
-          level: user.level,
-          score: finalTestScore,
-          total: examTasks.length,
-          correct: correctCount
-        }
-      ]);
-      // Increment user streak on exams completed
       setUser(prev => ({ ...prev, streak: prev.streak + 1 }));
     }
 
@@ -904,6 +924,7 @@ const handleAuthSubmit = async (e: React.FormEvent) => {
         if (r.ok) {
           triggerNotification("Решение отправлено вашему учителю Владиславу!");
           fetchStudentDB();
+          fetchStudentStats();
         }
       })
       .catch(err => {
@@ -938,58 +959,7 @@ const handleAuthSubmit = async (e: React.FormEvent) => {
 
   // --- Statistics & KPI Computation Helpers ---
   const levelTasks = tasksList.filter(t => t.level === user.level);
-  const correctUniqueSolvedCount = new Set(
-    solvedHistory
-      .filter(item => item.level === user.level && item.isCorrect)
-      .map(item => item.id)
-  ).size;
-
   const totalLevelTasksCount = levelTasks.length;
-  const completionPercentage = totalLevelTasksCount > 0 
-    ? Math.round((correctUniqueSolvedCount / totalLevelTasksCount) * 100) 
-    : 0;
-
-  // Weakest topics based on solving mistakes
-  const getWeakTopics = () => {
-    const topicStats: Record<string, { totalAttempts: number; failures: number; label: string; num: number }> = {};
-    
-    // Aggregate status from current level
-    levelTasks.forEach(task => {
-      topicStats[task.id] = {
-        totalAttempts: 0,
-        failures: 0,
-        label: task.title,
-        num: task.number
-      };
-    });
-
-    solvedHistory.forEach(item => {
-      if (item.level === user.level && topicStats[item.id]) {
-        topicStats[item.id].totalAttempts++;
-        if (!item.isCorrect) {
-          topicStats[item.id].failures++;
-        }
-      }
-    });
-
-    return Object.entries(topicStats)
-      .map(([id, stats]) => ({
-        id,
-        num: stats.num,
-        title: stats.label,
-        // If never tried, density is considered medium. If failed, higher density.
-        errorRate: stats.totalAttempts > 0 ? (stats.failures / stats.totalAttempts) : 0
-      }))
-      .sort((a, b) => b.errorRate - a.errorRate)
-      .slice(0, 3);
-  };
-
-  const weakTopics = getWeakTopics();
-
-  // Predicted Grade Text / Score Indicator
-  const predictedScoreDisplay = user.level === 'profile' 
-    ? (trialHistory.length > 0 ? trialHistory[trialHistory.length - 1].score : 52) 
-    : (trialHistory.length > 0 ? trialHistory[trialHistory.length - 1].score : 4);
 
 
   return {
@@ -998,7 +968,7 @@ const handleAuthSubmit = async (e: React.FormEvent) => {
     groups, setGroups, isTeacher, setIsTeacher,
     currentStudentId, setCurrentStudentId, activeAssignmentId, setActiveAssignmentId,
     revealedCredentials, setRevealedCredentials, user, setUser,
-    solvedHistory, setSolvedHistory, trialHistory, setTrialHistory,
+    studentStats, fetchStudentStats,
     bookmarkedTasks, setBookmarkedTasks, currentView, setCurrentView,
     showAuthModal, setShowAuthModal, authTab, setAuthTab,
     authRole, setAuthRole, authName, setAuthName,
@@ -1021,13 +991,12 @@ const handleAuthSubmit = async (e: React.FormEvent) => {
     fetchGroups, handleAddCustomTasks, handleClearCustomTasks, handleEnrollStudent,
     handleResetStudentPassword, handleSetStudentGroup, handleCreateGroup, handleRenameGroup,
     handleDeleteGroup, handleStudentLoginSuccess, handleRemoveStudent, handleAssignWork,
-    handleRemoveAssignment, initiateAssignmentSimulator, triggerNotification, formatTime,
+    handleRemoveAssignment, handleReviewAssignment, initiateAssignmentSimulator, triggerNotification, formatTime,
     handleAuthSubmit, handleLogout, checkTeaserAnswer, toggleBookmark,
     initiateSimulator, generateCustomVariant, generateMixedRandomSet, startCellPractice,
     submitAnswer, handleSelfGradePart2, simulateFileUpload, finishExam,
-    handleExitSimulator, resetSimulator, levelTasks, correctUniqueSolvedCount,
-    totalLevelTasksCount, completionPercentage, getWeakTopics, weakTopics,
-    predictedScoreDisplay
+    handleExitSimulator, resetSimulator, levelTasks,
+    totalLevelTasksCount,
 
   };
 }
