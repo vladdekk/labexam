@@ -47,7 +47,7 @@ export const DashboardView: React.FC = () => {
             <div className="bg-white rounded-2xl border border-slate-200/85 p-4 shadow-sm divide-y divide-slate-100">
               <div className="pb-3 text-left">
                 <p className="text-[10px] text-slate-400 font-extrabold uppercase tracking-wider">{isTeacher ? "Преподаватель" : "Личный кабинет ученика"}</p>
-                <h3 className="font-extrabold text-slate-900 text-lg mt-0.5 leading-none">{isTeacher ? "Владислав" : user.name}</h3>
+                <h3 className="font-extrabold text-slate-900 text-lg mt-0.5 leading-none">{user.name}</h3>
                 <p className="text-[10.5px] text-slate-500 mt-2.5 flex items-center gap-1.5 font-sans">
                   <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
                   {isTeacher ? "LabExam: Админ-группа" : "Подготовка к ЕГЭ"}

@@ -51,10 +51,9 @@ export const StudentDashboard: React.FC = () => {
                     <h2 className="text-2xl font-black text-slate-900 flex items-center gap-2 mt-4 font-sans">
                       Привет, {user.name}! 📚
                     </h2>
-                    <p className="text-slate-650 text-xs mt-1">Рад видеть тебя! Выполняй домашние работы и пробные тесты от преподавателя Владислава для детального отслеживания своей динамики.</p>
+                    <p className="text-slate-650 text-xs mt-1">Рад видеть тебя! Выполняй домашние работы и пробные тесты от твоего преподавателя для детального отслеживания своей динамики.</p>
                   </div>
                   <div className="hidden md:block text-right">
-                    <span className="text-xs text-indigo-650 font-extrabold">Учитель: Владислав</span>
                     <p className="text-[10px] text-slate-400 mt-0.5 font-sans">База ЕГЭ загружена</p>
                   </div>
                 </div>

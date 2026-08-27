@@ -8,4 +8,5 @@ coverage/
 !.env.example
 data/
 .claude/settings.local.json
+.claude/skills/run-labexam/screenshots/
 logs/

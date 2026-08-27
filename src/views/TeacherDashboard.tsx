@@ -128,9 +128,9 @@ export const TeacherDashboard: React.FC = () => {
                       Личный кабинет куратора
                     </span>
                     <h2 className="text-2xl font-black flex items-center gap-2 mt-4 text-white font-sans">
-                      С возвращением, Владислав! 🎓
+                      С возвращением, {user.name}! 🎓
                     </h2>
-                    <p className="text-slate-300 text-xs tracking-wide">Управляйте базой учеников, выдавайте домашние задания, тренировки и пробники. Конвертируйте копированные PDF задачи с помощью ИИ Gemini.</p>
+                    <p className="text-slate-300 text-xs tracking-wide">Управляйте базой учеников, выдавайте домашние задания, тренировки и пробники.</p>
                   </div>
                   <div className="bg-white/10 p-3 rounded-2xl text-center border border-white/10 md:block hidden font-sans">
                     <p className="text-[10px] text-slate-300 uppercase font-bold tracking-wider leading-none">Группа зачислена</p>

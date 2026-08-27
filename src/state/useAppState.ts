@@ -11,7 +11,9 @@ const [bankSize, setBankSize] = useState(0);
   const [students, setStudents] = useState<any[]>([]);
   const [assignments, setAssignments] = useState<any[]>([]);
   const [groups, setGroups] = useState<{ id: string; name: string; studentCount?: number }[]>([]);
-  const [isTeacher, setIsTeacher] = useState<boolean>(true); // default to true so educator is greeted
+  // Реальная роль подтверждается только проверкой сессии на маунте (ниже) —
+  // это просто дефолт для первого рендера, пока ответ ещё не пришёл.
+  const [isTeacher, setIsTeacher] = useState<boolean>(true);
   const [currentStudentId, setCurrentStudentId] = useState<string | null>(null);
   const [activeAssignmentId, setActiveAssignmentId] = useState<string | null>(null);
   // Логин/пароль, которые сервер отдаёт только один раз при зачислении/сбросе —
@@ -89,13 +91,6 @@ const [bankSize, setBankSize] = useState(0);
     }
   };
 
-  // Реальное восстановление сессии ученика подключено ниже (после объявления
-  // user/currentView) — здесь просто дефолтная учительская загрузка, как и раньше.
-  useEffect(() => {
-    fetchDB();
-    fetchGroups();
-  }, []);
-
   // Sync added tasks to backend
   const handleAddCustomTasks = async (newTasks: Task[]) => {
   try {
@@ -147,16 +142,16 @@ const [bankSize, setBankSize] = useState(0);
 };
 
   // --- Persistent State Setup ---
-  const [user, setUser] = useState<{ name: string; isLoggedIn: boolean; level: 'profile' | 'base'; streak: number }>(() => {
-    const saved = localStorage.getItem('ege_master_user');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        // Fallback
-      }
-    }
-    return { name: "Владислав", isLoggedIn: true, level: "profile", streak: 5 };
+  // isLoggedIn всегда стартует с false — заходить в систему можно только по
+  // реальной сессии (проверяется на маунте ниже) или по логину/паролю. Раньше
+  // тут был дефолт "уже залогинен как Владислав" без всякой проверки — это и
+  // был баг, из-за которого сайт для анонимного посетителя выглядел так,
+  // будто он уже вошёл в чужой аккаунт.
+  const [user, setUser] = useState<{ name: string; isLoggedIn: boolean; level: 'profile' | 'base'; streak: number }>({
+    name: "",
+    isLoggedIn: false,
+    level: "profile",
+    streak: 0,
   });
 
   // Реальная статистика ученика (решённые задачи + пробники от учителя) —
@@ -177,49 +172,42 @@ const [bankSize, setBankSize] = useState(0);
     return ["p3", "p12"];
   });
 
-  // Save changes
-  useEffect(() => {
-    localStorage.setItem('ege_master_user', JSON.stringify(user));
-  }, [user]);
-
-
   useEffect(() => {
     localStorage.setItem('ege_master_bookmarks', JSON.stringify(bookmarkedTasks));
   }, [bookmarkedTasks]);
 
-  // При загрузке страницы проверяем, нет ли уже действующей сессии ученика
-  // (отдельная cookie от учительской, выставляется через /api/student-auth/login) —
-  // если есть, сразу открываем его кабинет.
+  // При загрузке страницы проверяем реальную сессию — сначала ученика
+  // (отдельная cookie от учительской, выставляется через /api/student-auth/login),
+  // и только если её нет — учительскую (/api/auth/me). Если нет ни той, ни
+  // другой, состояние остаётся "не залогинен" — раньше здесь ничего не
+  // проверялось и сайт для анонимного посетителя всегда выглядел так, будто
+  // он уже вошёл как учитель.
   useEffect(() => {
     fetch('/api/student-auth/me', { credentials: 'include' })
       .then(res => (res.ok ? res.json() : null))
-      .then(data => {
-        if (data?.student) {
+      .then(async (studentData) => {
+        if (studentData?.student) {
           setIsTeacher(false);
-          setCurrentStudentId(data.student.id);
-          setUser(prev => ({ ...prev, name: data.student.name, isLoggedIn: true }));
+          setCurrentStudentId(studentData.student.id);
+          setUser(prev => ({ ...prev, name: studentData.student.name, isLoggedIn: true }));
           setCurrentView('dashboard');
           fetchStudentDB();
           fetchStudentStats();
+          return;
         }
+
+        const teacherRes = await fetch('/api/auth/me', { credentials: 'include' });
+        if (teacherRes.ok) {
+          const teacherData = await teacherRes.json();
+          setIsTeacher(true);
+          setUser(prev => ({ ...prev, name: teacherData.teacher.name, isLoggedIn: true }));
+          fetchDB();
+          fetchGroups();
+        }
+        // ни то, ни другое — гость, остаётся дефолтное "не залогинен"
       })
       .catch(() => {});
   }, []);
-
-  // Keep active user identity details matched with active login or link sId
-  useEffect(() => {
-    if (currentStudentId) {
-      setIsTeacher(false);
-      if (students.length > 0) {
-        const activeS = students.find(s => s.id === currentStudentId);
-        if (activeS) {
-          setUser({ name: activeS.name, isLoggedIn: true, level: "profile", streak: 7 });
-        }
-      }
-    } else if (isTeacher) {
-      setUser({ name: "Владислав", isLoggedIn: true, level: "profile", streak: 8 });
-    }
-  }, [isTeacher, currentStudentId, students]);
 
   // Admin and management APIs for teacher Vlad
   const handleEnrollStudent = async (name: string) => {
