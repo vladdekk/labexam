@@ -132,7 +132,7 @@ export const TaskDiagram: React.FC<TaskDiagramProps> = ({
                 <img
                   src={imageUrl}
                   alt={`Чертеж к заданию №${taskNumber}`}
-                  className="max-w-full max-h-full object-contain p-2 duration-200"
+                  className="w-full h-full object-contain p-2 duration-200"
                   referrerPolicy="no-referrer"
                 />
               )}
@@ -145,7 +145,7 @@ export const TaskDiagram: React.FC<TaskDiagramProps> = ({
               <img
                 src={imageUrl}
                 alt={`Чертеж к заданию №${taskNumber}`}
-                className="max-w-full max-h-full object-contain rounded-lg duration-200 group-hover:scale-[1.01]"
+                className="w-full h-full object-contain rounded-lg duration-200 group-hover:scale-[1.01]"
                 referrerPolicy="no-referrer"
               />
             </div>
@@ -192,7 +192,7 @@ export const TaskDiagram: React.FC<TaskDiagramProps> = ({
                 <img
                   src={imageUrl}
                   alt={`Чертеж к заданию №${taskNumber}`}
-                  className="max-w-full max-h-full object-contain rounded-xl"
+                  className="w-full h-full object-contain rounded-xl"
                   referrerPolicy="no-referrer"
                 />
               ) : null}
