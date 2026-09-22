@@ -19,6 +19,14 @@ if (!dbPath) {
 
 const db = new Database(dbPath);
 
+// Not idempotent by design (each step's WHERE would re-match rows the previous
+// run already moved) — guard against running it twice against the same db.
+const already = db.prepare("SELECT COUNT(*) c FROM tasks WHERE number = 99").get().c;
+if (already > 0) {
+  console.log(`Already migrated (${already} rows archived under number=99) — nothing to do.`);
+  process.exit(0);
+}
+
 const moves = [
   [12, 99], // "Исследование функции" (наиб/наим значение) — снято с нумерации по решению пользователя
   [11, 12],
