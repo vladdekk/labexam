@@ -186,7 +186,7 @@ export const TeacherJournalView: React.FC = () => {
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
                 <h4 className="font-extrabold text-slate-900 text-sm mb-3">Решено по номерам</h4>
                 <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10 gap-1.5">
-                  {Array.from({ length: 19 }, (_, i) => i + 1).map((num) => {
+                  {Array.from({ length: 20 }, (_, i) => i + 1).map((num) => {
                     const solved = perNumber[num]?.solved || 0;
                     return (
                       <div

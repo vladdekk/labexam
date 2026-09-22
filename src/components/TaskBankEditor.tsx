@@ -286,7 +286,7 @@ export const TaskBankEditor: React.FC = () => {
             className="text-sm border border-slate-200 rounded-lg px-2 py-1.5"
           >
             <option value="">Все номера</option>
-            {Array.from({ length: 19 }, (_, i) => i + 1).map((n) => (
+            {Array.from({ length: 20 }, (_, i) => i + 1).map((n) => (
               <option key={n} value={n}>
                 Задание {n}
               </option>

@@ -318,13 +318,13 @@ export const CatalogView: React.FC = () => {
           <div className="space-y-4 pt-2">
             <h2 className="text-lg font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
               <BookOpen className="h-5 w-5 text-indigo-500" />
-              Каталог заданий по КИМ ЕГЭ ({catalogLevel === 'profile' ? '19 заданий' : '5 заданий'})
+              Каталог заданий по КИМ ЕГЭ ({catalogLevel === 'profile' ? '20 заданий' : '5 заданий'})
             </h2>
             <p className="text-xs text-slate-550 mt-0.5">Выберите номер задания для настройки источников и тем. Кликните на карточку, чтобы открыть индивидуальный список задач ниже.</p>
             
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
               {(() => {
-                const limit = catalogLevel === 'profile' ? 19 : 5;
+                const limit = catalogLevel === 'profile' ? 20 : 5;
                 const numbers = Array.from({ length: limit }, (_, i) => i + 1);
                 return numbers.map(num => {
                   const isActive = selectedTaskNumber === num;

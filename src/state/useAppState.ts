@@ -458,7 +458,7 @@ const [bankSize, setBankSize] = useState(0);
   const [selectedTaskNumber, setSelectedTaskNumber] = useState<number>(1);
   const [cellFilters, setCellFilters] = useState<Record<number, { source: string; topic: string }>>(() => {
     const initial: Record<number, { source: string; topic: string }> = {};
-    for (let i = 1; i <= 19; i++) {
+    for (let i = 1; i <= 20; i++) {
       initial[i] = { source: 'all', topic: 'all' };
     }
     return initial;

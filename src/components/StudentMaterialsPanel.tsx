@@ -103,7 +103,7 @@ export const StudentMaterialsPanel: React.FC = () => {
           <div className="space-y-1.5">
             <h3 className="text-xs font-black uppercase text-slate-400 tracking-wider">По номеру задания</h3>
             <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-1.5">
-              {Array.from({ length: 19 }, (_, i) => i + 1).map((num) => {
+              {Array.from({ length: 20 }, (_, i) => i + 1).map((num) => {
                 const tag = `num:${num}`;
                 const isActive = tileFilter === tag;
                 return (
