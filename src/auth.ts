@@ -11,7 +11,7 @@
 import { Router, Request, Response, NextFunction } from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { randomUUID } from "crypto";
+// randomUUID больше не используется напрямую — было нужно только для /register (сейчас отключён, см. ниже)
 import dotenv from "dotenv";
 import { db } from "./db";
 
@@ -59,6 +59,14 @@ export function requireAuth(req: AuthedRequest, res: Response, next: NextFunctio
 
 export const authRouter = Router();
 
+// Регистрация отключена: пока планируется только один преподаватель (владелец
+// сайта), ученикам логин/пароль выдаёт преподаватель вручную через ЛК.
+// Исходная логика оставлена ниже закомментированной, чтобы легко вернуть.
+authRouter.post("/register", (_req, res) => {
+  res.status(403).json({ error: "Регистрация новых аккаунтов сейчас отключена" });
+});
+
+/*
 authRouter.post("/register", (req, res) => {
   const { email, password, name } = req.body;
   if (!email || !password || !name) {
@@ -85,6 +93,7 @@ authRouter.post("/register", (req, res) => {
   setAuthCookie(res, id);
   res.json({ success: true, teacher: { id, email: email.toLowerCase(), name: name.trim() } });
 });
+*/
 
 authRouter.post("/login", (req, res) => {
   const { email, password } = req.body;

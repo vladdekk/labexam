@@ -6,12 +6,8 @@ import { useApp } from '../state/AppContext';
 export const AuthModal: React.FC = () => {
   const {
     setShowAuthModal,
-    authTab,
-    setAuthTab,
     authRole,
     setAuthRole,
-    authName,
-    setAuthName,
     authEmail,
     setAuthEmail,
     authPassword,
@@ -61,46 +57,11 @@ export const AuthModal: React.FC = () => {
               </div>
             ) : (
             <>
-            {/* TAB SWITCHERS */}
-            <div className="grid grid-cols-2 border-b border-slate-100 mt-3">
-              <button
-                onClick={() => setAuthTab('login')}
-                className={`py-4 text-center text-sm font-bold transition-all duration-150 ${authTab === 'login' ? 'text-indigo-600 border-b-2 border-indigo-500' : 'text-slate-400 hover:text-slate-700 bg-slate-50/50'}`}
-                id="tab-auth-login"
-              >
-                Вход в кабинет
-              </button>
-              <button
-                onClick={() => setAuthTab('register')}
-                className={`py-4 text-center text-sm font-bold transition-all duration-150 ${authTab === 'register' ? 'text-indigo-600 border-b-2 border-indigo-500' : 'text-slate-400 hover:text-slate-700 bg-slate-50/50'}`}
-                id="tab-auth-register"
-              >
-                Регистрация аккаунта
-              </button>
-            </div>
-
-            <form onSubmit={handleAuthSubmit} className="p-6 space-y-4 text-left">
+            <form onSubmit={handleAuthSubmit} className="p-6 space-y-4 text-left mt-3">
               <div className="text-center pb-2">
-                <h3 className="font-black text-lg text-slate-900 tracking-tight">
-                  {authTab === 'login' ? 'С возвращением в LabExam!' : 'Создать кабинет ученика'}
-                </h3>
+                <h3 className="font-black text-lg text-slate-900 tracking-tight">С возвращением в LabExam!</h3>
                 <p className="text-xs text-slate-500">Учись интерактивно, контролируй свой прогресс к экзаменам</p>
               </div>
-
-              {authTab === 'register' && (
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-1">Имя ученика</label>
-                  <input 
-                    type="text" 
-                    value={authName}
-                    onChange={(e) => setAuthName(e.target.value)}
-                    placeholder="Александр" 
-                    className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500"
-                    required
-                    id="input-auth-name"
-                  />
-                </div>
-              )}
 
               <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase tracking-widest mb-1">Электронная почта (E-mail)</label>
@@ -157,7 +118,7 @@ export const AuthModal: React.FC = () => {
                 className="w-full py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold rounded-xl shadow-lg transition-all text-sm mt-2"
                 id="btn-auth-submit"
               >
-                {authTab === 'login' ? 'Войти в кабинет' : 'Зарегистрироваться'}
+                Войти в кабинет
               </button>
 
               <div className="text-center pt-2">

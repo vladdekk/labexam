@@ -107,19 +107,12 @@ export const Header: React.FC = () => {
               </div>
             ) : (
               <div className="flex items-center gap-2">
-                <button 
+                <button
                   onClick={() => { setAuthTab('login'); setShowAuthModal(true); }}
-                  className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900"
+                  className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl shadow-sm transition-all"
                   id="btn-login-open"
                 >
                   Войти
-                </button>
-                <button 
-                  onClick={() => { setAuthTab('register'); setShowAuthModal(true); }}
-                  className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl shadow-sm transition-all"
-                  id="btn-register-open"
-                >
-                  Регистрация
                 </button>
               </div>
             )}
