@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { CheckIcon, Clock, Sliders, User } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 
@@ -118,6 +118,36 @@ export const TeacherDashboard: React.FC = () => {
     handleReviewAssignment,
     triggerNotification,
   } = useApp();
+
+  // Список задач для чекбоксов при выдаче ДЗ — банк уже перевалил за 2000 задач,
+  // без мемоизации этот .filter().map() пересчитывался (и пересоздавал ~1000+
+  // DOM-элементов) на КАЖДЫЙ ре-рендер компонента, включая каждую напечатанную
+  // букву в комментарии к проверке домашки чуть ниже на этой же странице —
+  // отсюда и подвисания при наборе текста.
+  // Тот же повод: было tasksList.find(...) на каждую задачу раскрытой карточки
+  // проверки, пересчитывалось на каждую напечатанную букву — O(n) на 2000+ задач
+  // за один проход. Map строится только когда реально меняется банк задач.
+  const tasksById = useMemo(
+    () => new Map(tasksList.map(t => [t.id, t])),
+    [tasksList]
+  );
+  const assignableTaskCount = useMemo(
+    () => tasksList.filter(t => t.level === user.level).length,
+    [tasksList, user.level]
+  );
+  const assignableTaskCheckboxes = useMemo(
+    () => tasksList.filter(t => t.level === user.level).map(task => (
+      <label key={task.id} className="flex items-start gap-3 p-2 border border-slate-100 bg-white hover:border-slate-200 rounded-xl cursor-pointer text-xs transition duration-100">
+        <input type="checkbox" id={`assign-task-${task.id}`} className="rounded border-slate-300 mt-0.5 cursor-pointer" />
+        <div className="space-y-0.5 select-none text-left">
+          <span className="font-bold text-slate-950">№{task.number}. {task.title}</span>
+          <span className="mx-2 bg-slate-100 px-1.5 py-0.5 rounded text-[10px] font-semibold text-slate-600 uppercase">{task.difficulty}</span>
+          <p className="text-slate-500 font-sans tracking-tight mt-1 leading-normal line-clamp-1">{task.question}</p>
+        </div>
+      </label>
+    )),
+    [tasksList, user.level]
+  );
 
   return (
               <>
@@ -535,20 +565,11 @@ export const TeacherDashboard: React.FC = () => {
                       {assignSubmissionMode === 'tasks' && (
                         <div className="lg:col-span-8 border border-slate-150 p-4 rounded-xl bg-slate-50/20 text-left space-y-2">
                           <div className="flex justify-between items-center bg-slate-100 p-2 rounded-lg mb-2">
-                            <p className="text-xs font-black uppercase text-slate-400 tracking-wider leading-none">Отметьте задачи ({tasksList.length}):</p>
+                            <p className="text-xs font-black uppercase text-slate-400 tracking-wider leading-none">Отметьте задачи ({assignableTaskCount}):</p>
                             <span className="text-[10px] text-indigo-700 font-bold">Уровень: {user.level === 'profile' ? 'Профиль' : 'База'}</span>
                           </div>
                           <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                            {tasksList.filter(t => t.level === user.level).map(task => (
-                              <label key={task.id} className="flex items-start gap-3 p-2 border border-slate-100 bg-white hover:border-slate-200 rounded-xl cursor-pointer text-xs transition duration-100">
-                                <input type="checkbox" id={`assign-task-${task.id}`} className="rounded border-slate-300 mt-0.5 cursor-pointer" />
-                                <div className="space-y-0.5 select-none text-left">
-                                  <span className="font-bold text-slate-950">№{task.number}. {task.title}</span>
-                                  <span className="mx-2 bg-slate-100 px-1.5 py-0.5 rounded text-[10px] font-semibold text-slate-600 uppercase">{task.difficulty}</span>
-                                  <p className="text-slate-500 font-sans tracking-tight mt-1 leading-normal line-clamp-1">{task.question}</p>
-                                </div>
-                              </label>
-                            ))}
+                            {assignableTaskCheckboxes}
                           </div>
                         </div>
                       )}
@@ -677,7 +698,7 @@ export const TeacherDashboard: React.FC = () => {
                                         ) : (
                                           <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
                                             {ass.taskIds.map((taskId: string) => {
-                                              const task = tasksList.find(t => t.id === taskId);
+                                              const task = tasksById.get(taskId);
                                               const state = ass.taskStates[taskId];
                                               if (!task) return null;
                                               return (
