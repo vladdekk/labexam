@@ -432,7 +432,31 @@ const [bankSize, setBankSize] = useState(0);
   };
 
   // --- UI Routing States ---
-  const [currentView, setCurrentView] = useState<'landing' | 'dashboard' | 'catalog' | 'simulator' | 'taskEditor' | 'materials' | 'uploads' | 'assignments' | 'journal'>('landing');
+  type ViewName = 'landing' | 'dashboard' | 'catalog' | 'simulator' | 'taskEditor' | 'materials' | 'uploads' | 'assignments' | 'journal';
+  const [currentView, setCurrentViewState] = useState<ViewName>('landing');
+
+  // Экраны переключаются чисто через React-состояние, без своего URL — из-за
+  // этого браузерная кнопка "Назад" не видела переходов между вкладками сайта
+  // (личный кабинет, каталог, симулятор...) и не могла на них вернуться.
+  // Кладём каждую смену экрана в историю браузера и слушаем popstate, чтобы
+  // "Назад"/"Вперёд" реально листали вкладки сайта, а не уходили с него.
+  const setCurrentView = (view: ViewName) => {
+    setCurrentViewState(prev => {
+      if (prev !== view) {
+        window.history.pushState({ view }, '', `#${view}`);
+      }
+      return view;
+    });
+  };
+
+  useEffect(() => {
+    window.history.replaceState({ view: 'landing' }, '', window.location.pathname + window.location.search);
+    const onPopState = (e: PopStateEvent) => {
+      setCurrentViewState((e.state?.view as ViewName) || 'landing');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
   const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
   const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
   const [authRole, setAuthRole] = useState<'teacher' | 'student'>('teacher');
@@ -687,7 +711,7 @@ const handleAuthSubmit = async (e: React.FormEvent) => {
     
     setActiveAssignmentId(null);
     setCurrentView('simulator');
-    triggerNotification(`Случайный вариант ЕГЭ (${levelVal === 'profile' ? 'задачи 1-19' : 'задачи 1-5'}) собран!`);
+    triggerNotification(`Случайный вариант ЕГЭ (${levelVal === 'profile' ? 'задачи 1-20' : 'задачи 1-5'}) собран!`);
   };
 
   const generateMixedRandomSet = () => {
