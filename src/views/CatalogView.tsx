@@ -40,7 +40,7 @@ export const CatalogView: React.FC = () => {
         <main className="flex-1 max-w-7xl mx-auto w-full px-4 py-8 text-left space-y-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200">
             <div>
-              <h1 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">Полный банк задач ЕГЭ 2026</h1>
+              <h1 className="text-2xl md:text-3xl font-black text-slate-900 tracking-tight">Полный банк задач ЕГЭ 2027</h1>
               <p className="text-sm text-slate-500 mt-1">Официальные типы задач Базового и Профильного уровней для подготовки по шагам</p>
             </div>
 
@@ -302,7 +302,7 @@ export const CatalogView: React.FC = () => {
                 Собрать случайную тренировку (10 задач вперемешку) 🎲
               </h3>
               <p className="text-xs text-orange-50 font-normal max-w-2xl font-sans">
-                Система мгновенно соберет для вас сбалансированный тренировочный набор из 10 случайных задач из разных разделов ({catalogLevel === 'profile' ? 'заданий 1-19' : 'заданий 1-5'}) и разных источников. Отличный способ быстро проверить свои силы!
+                Система мгновенно соберет для вас сбалансированный тренировочный набор из 10 случайных задач из разных разделов ({catalogLevel === 'profile' ? 'заданий 1-20' : 'заданий 1-5'}) и разных источников. Отличный способ быстро проверить свои силы!
               </p>
             </div>
             <button
@@ -314,7 +314,7 @@ export const CatalogView: React.FC = () => {
             </button>
           </div>
 
-          {/* Main 19 Task Cells Grid Dashboard */}
+          {/* Main 20 Task Cells Grid Dashboard */}
           <div className="space-y-4 pt-2">
             <h2 className="text-lg font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
               <BookOpen className="h-5 w-5 text-indigo-500" />

@@ -66,15 +66,15 @@ export const StudentDashboard: React.FC = () => {
                         Самоподготовка
                       </span>
                       <h3 className="text-lg font-black text-slate-900 tracking-tight mt-1.5 font-sans">
-                        Генератор индивидуальных вариантов (1-19) 🚀
+                        Генератор индивидуальных вариантов (1-20) 🚀
                       </h3>
                       <p className="text-xs text-slate-500 leading-relaxed font-sans max-w-2xl">
-                        Сгенерируйте и решите тренировочный вариант КИМ ЕГЭ. <strong>Задания 1-12</strong> будут проверены платформой мгновенно и автоматически. <strong>Задания 13-19</strong> (вторая часть) вы сможете решить письменно, а затем самостоятельно оценить себя по подробным критериям экспертов ФИПИ и образцам решений.
+                        Сгенерируйте и решите тренировочный вариант КИМ ЕГЭ. <strong>Задания 1-13</strong> будут проверены платформой мгновенно и автоматически. <strong>Задания 14-20</strong> (вторая часть) вы сможете решить письменно, а затем самостоятельно оценить себя по подробным критериям экспертов ФИПИ и образцам решений.
                       </p>
                     </div>
                     <div className="px-3 py-1.5 bg-slate-50 rounded-xl border border-slate-200 text-center min-w-[100px]">
                       <span className="block text-[9px] uppercase font-bold text-slate-400">Доступно тем</span>
-                      <span className="font-extrabold text-xs text-slate-800">{user.level === 'profile' ? '19 из 19' : '5 из 5'}</span>
+                      <span className="font-extrabold text-xs text-slate-800">{user.level === 'profile' ? '20 из 20' : '5 из 5'}</span>
                     </div>
                   </div>
 
@@ -88,7 +88,7 @@ export const StudentDashboard: React.FC = () => {
                           🎲 Собрать полный вариант ЕГЭ
                         </p>
                         <p className="text-indigo-100 text-[10px] font-normal leading-tight">
-                          Включает всю первую и вторую часть ({user.level === 'profile' ? '1–19' : '1–5'})
+                          Включает всю первую и вторую часть ({user.level === 'profile' ? '1–20' : '1–5'})
                         </p>
                       </div>
                       <ChevronRight className="h-5 w-5 text-indigo-200 group-hover:translate-x-1 transition-transform shrink-0" />
@@ -289,7 +289,7 @@ export const StudentDashboard: React.FC = () => {
                     <p className="text-xs text-slate-400 mt-0.5">Клик по номеру откроет его в каталоге задач</p>
                   </div>
                   <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10 gap-1.5">
-                    {Array.from({ length: user.level === 'profile' ? 19 : 5 }, (_, i) => i + 1).map((num) => {
+                    {Array.from({ length: user.level === 'profile' ? 20 : 5 }, (_, i) => i + 1).map((num) => {
                       const solved = perNumber[num]?.solved || 0;
                       return (
                         <button

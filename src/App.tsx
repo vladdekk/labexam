@@ -88,11 +88,11 @@ function AppShell() {
             <p className="text-[10px] text-slate-500">© 2026 LabExam. All rights reserved.</p>
           </div>
 
-          <div className="md:col-span-3 space-y-3">
+          <div className="md:col-span-4 space-y-3">
             <h4 className="text-slate-200 text-xs font-bold uppercase tracking-widest pb-1 border-b border-slate-800">Платформа</h4>
             <ul className="space-y-2 text-xs">
               <li>
-                <button onClick={() => setCurrentView('catalog')} className="hover:text-white transition duration-150">Каталог заданий 1–19</button>
+                <button onClick={() => setCurrentView('catalog')} className="hover:text-white transition duration-150">Каталог заданий 1–20</button>
               </li>
               <li>
                 <button onClick={() => initiateSimulator('exam')} className="hover:text-white transition duration-150">Симулятор экзамена</button>
@@ -106,31 +106,19 @@ function AppShell() {
             </ul>
           </div>
 
-          <div className="md:col-span-2 space-y-3">
+          <div className="md:col-span-4 space-y-3">
             <h4 className="text-slate-200 text-xs font-bold uppercase tracking-widest pb-1 border-b border-slate-800">Помощь</h4>
             <ul className="space-y-2 text-xs">
               <li>
                 <button onClick={() => triggerNotification("Связаться с нами: help@labexam.ru")} className="hover:text-white transition duration-150 text-left">Служба техподдержки</button>
               </li>
               <li>
-                <button onClick={() => triggerNotification("Все материалы соответствуют спецификациям ФИПИ и регламентам Рособрнадзора на 2026 год")} className="hover:text-white transition duration-150 text-left">База критериев ФИПИ</button>
+                <button onClick={() => triggerNotification("Все материалы соответствуют спецификациям ФИПИ и регламентам Рособрнадзора на 2027 год")} className="hover:text-white transition duration-150 text-left">База критериев ФИПИ</button>
               </li>
               <li>
                 <button onClick={() => triggerNotification("Оферта разработана для бета-тестирования в AI Studio")} className="hover:text-white transition duration-150 text-left">Политика приватности</button>
               </li>
             </ul>
-          </div>
-
-          <div className="md:col-span-3 space-y-3">
-            <h4 className="text-slate-200 text-xs font-bold uppercase tracking-widest pb-1 border-b border-slate-800">О проекте</h4>
-            <p className="text-xs leading-relaxed text-slate-400">
-              Разработано экспертами по математическому анализу, высшей геометрии и заслуженными членами предметных комиссий ЕГЭ.
-            </p>
-            <div className="pt-2">
-              <span className="text-[10px] text-emerald-400 bg-emerald-950/45 px-2.5 py-1 rounded-full font-bold border border-emerald-900/40">
-                ● Сервера активны в реальном времени
-              </span>
-            </div>
           </div>
 
         </div>
