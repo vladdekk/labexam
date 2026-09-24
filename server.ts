@@ -22,6 +22,23 @@ const HOST = process.env.HOST || "0.0.0.0";
 const MATERIALS_DIR = path.join(process.cwd(), "data", "materials-files");
 if (!fs.existsSync(MATERIALS_DIR)) fs.mkdirSync(MATERIALS_DIR, { recursive: true });
 
+// multipart/form-data кодирует заголовок filename="..." без явного charset, и busboy
+// (парсер multer) по умолчанию читает его как latin1 — кириллица и любые другие
+// не-ASCII имена файлов превращаются в кракозябры прямо при приёме файла. Браузер
+// при этом отправляет реальные байты в UTF-8, так что достаточно перепрочитать
+// строку в правильной кодировке: взять её как есть, вернуть в исходные байты через
+// latin1 и раскодировать их как utf8.
+function fixUploadFilenameEncoding(name: string): string {
+  try {
+    const fixed = Buffer.from(name, "latin1").toString("utf8");
+    // Если перекодирование дало символ-заменитель — исходная строка не была
+    // "утф8-как-latin1", лучше оставить как есть, чем сломать корректное имя.
+    return fixed.includes("�") ? name : fixed;
+  } catch {
+    return name;
+  }
+}
+
 const materialsUpload = multer({
   storage: multer.diskStorage({
     destination: MATERIALS_DIR,
@@ -33,6 +50,7 @@ const materialsUpload = multer({
   }),
   limits: { fileSize: 50 * 1024 * 1024 }, // 50 МБ на файл с запасом
   fileFilter: (_req, file, cb) => {
+    file.originalname = fixUploadFilenameEncoding(file.originalname);
     if (file.mimetype !== "application/pdf") {
       cb(new Error("Разрешены только PDF-файлы"));
       return;
@@ -65,6 +83,7 @@ const studentUpload = multer({
   }),
   limits: { fileSize: 50 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
+    file.originalname = fixUploadFilenameEncoding(file.originalname);
     if (!ALLOWED_STUDENT_UPLOAD_TYPES.has(file.mimetype)) {
       cb(new Error("Разрешены только PDF, фото (jpg/png/heic/webp) и файлы Word"));
       return;
@@ -85,6 +104,7 @@ const assignmentAttachmentUpload = multer({
   }),
   limits: { fileSize: 50 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
+    file.originalname = fixUploadFilenameEncoding(file.originalname);
     if (!ALLOWED_STUDENT_UPLOAD_TYPES.has(file.mimetype)) {
       cb(new Error("Разрешены только PDF, фото (jpg/png/heic/webp) и файлы Word"));
       return;
