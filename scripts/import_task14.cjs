@@ -82,10 +82,13 @@ if (dryRun) {
 }
 
 const db = new Database(dbPath);
+// Not idempotent by construction (would insert duplicates) — and this script is
+// chained into deploy_release.ps1, so a repeat run must exit 0 (not error out and
+// break the rest of that && chain, e.g. the pm2 restart after it).
 const existing = db.prepare("SELECT COUNT(*) c FROM tasks WHERE number = 14").get().c;
 if (existing > 0) {
-  console.error(`Refusing to run: tasks table already has ${existing} row(s) with number=14. Delete them first if you want to re-import.`);
-  process.exit(1);
+  console.log(`Already imported (${existing} row(s) with number=14) — nothing to do.`);
+  process.exit(0);
 }
 
 const stmt = db.prepare(`
