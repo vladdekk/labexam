@@ -35,23 +35,22 @@ const CATEGORIES: { key: string; label: string }[] = [
   { key: "other", label: "Другое" },
 ];
 
-// Значение "привязки" материала кодируется одной строкой для компактного
-// select'а: "" — без привязки, "num:5" — номер задания, "topic:Тригонометрия" — тема.
+// Используется только для "окошек"-навигации по списку ниже (клик по номеру/теме
+// фильтрует видимые файлы на один признак за раз) — сама привязка материала
+// хранит номер и тему независимо, см. tagLabels().
 type TagValue = string;
-function encodeTag(taskNumber: number | null, topic: string | null): TagValue {
-  if (taskNumber) return `num:${taskNumber}`;
-  if (topic) return `topic:${topic}`;
-  return "";
-}
 function decodeTag(value: TagValue): { taskNumber: number | ""; topic: string } {
   if (value.startsWith("num:")) return { taskNumber: Number(value.slice(4)), topic: "" };
   if (value.startsWith("topic:")) return { taskNumber: "", topic: value.slice(6) };
   return { taskNumber: "", topic: "" };
 }
-function tagLabel(m: Material): string {
-  if (m.taskNumber) return `№${m.taskNumber}`;
-  if (m.topic) return m.topic;
-  return "";
+// Материал можно привязать и к номеру задания, и к теме одновременно —
+// возвращаем оба ярлыка, если оба заданы (раньше было взаимоисключающе).
+function tagLabels(m: Material): string[] {
+  const labels: string[] = [];
+  if (m.taskNumber) labels.push(`№${m.taskNumber}`);
+  if (m.topic) labels.push(m.topic);
+  return labels;
 }
 
 function formatSize(bytes: number): string {
@@ -71,7 +70,8 @@ export const MaterialsPanel: React.FC = () => {
   const [uploading, setUploading] = useState(false);
   const [uploadTitle, setUploadTitle] = useState("");
   const [uploadGroupId, setUploadGroupId] = useState("");
-  const [uploadTag, setUploadTag] = useState<TagValue>("");
+  const [uploadTaskNumber, setUploadTaskNumber] = useState("");
+  const [uploadTopic, setUploadTopic] = useState("");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
   // Выбранное "окошко" (номер или тема) во вкладке "Теория" — фильтрует список ниже.
@@ -117,10 +117,9 @@ export const MaterialsPanel: React.FC = () => {
       formData.append("category", activeCategory);
       formData.append("title", uploadTitle.trim() || uploadFile.name);
       if (uploadGroupId) formData.append("groupId", uploadGroupId);
-      if (activeCategory === "theory" && uploadTag) {
-        const { taskNumber, topic } = decodeTag(uploadTag);
-        if (taskNumber) formData.append("taskNumber", String(taskNumber));
-        if (topic) formData.append("topic", topic);
+      if (activeCategory === "theory") {
+        if (uploadTaskNumber) formData.append("taskNumber", uploadTaskNumber);
+        if (uploadTopic) formData.append("topic", uploadTopic);
       }
 
       const res = await fetch("/api/materials", {
@@ -137,7 +136,8 @@ export const MaterialsPanel: React.FC = () => {
 
       setUploadTitle("");
       setUploadGroupId("");
-      setUploadTag("");
+      setUploadTaskNumber("");
+      setUploadTopic("");
       setUploadFile(null);
       const fileInput = document.getElementById("material-file-input") as HTMLInputElement | null;
       if (fileInput) fileInput.value = "";
@@ -167,13 +167,12 @@ export const MaterialsPanel: React.FC = () => {
     if (res.ok) load();
   };
 
-  const changeTag = async (id: string, tag: TagValue) => {
-    const { taskNumber, topic } = decodeTag(tag);
+  const changeBinding = async (id: string, taskNumber: string, topic: string) => {
     const res = await fetch(`/api/materials/${id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
-      body: JSON.stringify({ taskNumber: taskNumber || "", topic: topic || "" }),
+      body: JSON.stringify({ taskNumber, topic }),
     });
     if (res.ok) load();
   };
@@ -232,21 +231,24 @@ export const MaterialsPanel: React.FC = () => {
         {activeCategory === "theory" && (
           <div className="flex flex-col sm:flex-row gap-2">
             <select
-              value={uploadTag}
-              onChange={(e) => setUploadTag(e.target.value)}
+              value={uploadTaskNumber}
+              onChange={(e) => setUploadTaskNumber(e.target.value)}
               className="flex-1 px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
             >
-              <option value="">Без привязки</option>
-              <optgroup label="По номеру задания">
-                {Array.from({ length: 20 }, (_, i) => i + 1).map((num) => (
-                  <option key={`num:${num}`} value={`num:${num}`}>№{num}. {examTaskNames[num]}</option>
-                ))}
-              </optgroup>
-              <optgroup label="По теме">
-                {MATERIAL_TOPICS.map((t) => (
-                  <option key={`topic:${t}`} value={`topic:${t}`}>{t}</option>
-                ))}
-              </optgroup>
+              <option value="">Без номера задания</option>
+              {Array.from({ length: 20 }, (_, i) => i + 1).map((num) => (
+                <option key={num} value={num}>№{num}. {examTaskNames[num]}</option>
+              ))}
+            </select>
+            <select
+              value={uploadTopic}
+              onChange={(e) => setUploadTopic(e.target.value)}
+              className="flex-1 px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+            >
+              <option value="">Без темы</option>
+              {MATERIAL_TOPICS.map((t) => (
+                <option key={t} value={t}>{t}</option>
+              ))}
             </select>
           </div>
         )}
@@ -351,11 +353,11 @@ export const MaterialsPanel: React.FC = () => {
             <div className="min-w-0">
               <div className="text-sm font-semibold text-slate-800 truncate">
                 {m.title}
-                {tagLabel(m) && (
-                  <span className="ml-1.5 px-1.5 py-0.5 bg-indigo-50 text-indigo-700 text-[9px] font-bold rounded uppercase align-middle">
-                    {tagLabel(m)}
+                {tagLabels(m).map((label) => (
+                  <span key={label} className="ml-1.5 px-1.5 py-0.5 bg-indigo-50 text-indigo-700 text-[9px] font-bold rounded uppercase align-middle">
+                    {label}
                   </span>
-                )}
+                ))}
               </div>
               <div className="text-[11px] text-slate-400">
                 {formatSize(m.size)} · загружено {formatDate(m.uploadedAt)}
@@ -363,24 +365,30 @@ export const MaterialsPanel: React.FC = () => {
             </div>
             <div className="flex items-center gap-2 shrink-0">
               {activeCategory === "theory" && (
-                <select
-                  value={encodeTag(m.taskNumber, m.topic)}
-                  onChange={(e) => changeTag(m.id, e.target.value)}
-                  className="px-2 py-1.5 text-[11px] font-bold border border-slate-200 rounded-lg bg-white max-w-[110px]"
-                  title="Привязка"
-                >
-                  <option value="">Без привязки</option>
-                  <optgroup label="По номеру задания">
+                <>
+                  <select
+                    value={m.taskNumber || ""}
+                    onChange={(e) => changeBinding(m.id, e.target.value, m.topic || "")}
+                    className="px-2 py-1.5 text-[11px] font-bold border border-slate-200 rounded-lg bg-white max-w-[90px]"
+                    title="Номер задания"
+                  >
+                    <option value="">Без номера</option>
                     {Array.from({ length: 20 }, (_, i) => i + 1).map((num) => (
-                      <option key={`num:${num}`} value={`num:${num}`}>№{num}</option>
+                      <option key={num} value={num}>№{num}</option>
                     ))}
-                  </optgroup>
-                  <optgroup label="По теме">
+                  </select>
+                  <select
+                    value={m.topic || ""}
+                    onChange={(e) => changeBinding(m.id, String(m.taskNumber || ""), e.target.value)}
+                    className="px-2 py-1.5 text-[11px] font-bold border border-slate-200 rounded-lg bg-white max-w-[110px]"
+                    title="Тема"
+                  >
+                    <option value="">Без темы</option>
                     {MATERIAL_TOPICS.map((t) => (
-                      <option key={`topic:${t}`} value={`topic:${t}`}>{t}</option>
+                      <option key={t} value={t}>{t}</option>
                     ))}
-                  </optgroup>
-                </select>
+                  </select>
+                </>
               )}
               <select
                 value={m.groupId || ""}

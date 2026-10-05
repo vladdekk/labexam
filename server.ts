@@ -769,24 +769,27 @@ function resolveMaterialTagging(
   const hasNumber = rawTaskNumber !== undefined && rawTaskNumber !== null && String(rawTaskNumber).trim() !== "";
   const hasTopic = rawTopic !== undefined && rawTopic !== null && String(rawTopic).trim() !== "";
 
-  if (hasNumber && hasTopic) {
-    return { taskNumber: null, topic: null, error: "Материал можно привязать либо к номеру задания, либо к теме — не к обоим" };
-  }
+  let taskNumber: number | null = null;
+  let topic: string | null = null;
+
   if (hasNumber) {
     const n = parseInt(String(rawTaskNumber), 10);
-    if (!Number.isInteger(n) || n < 1 || n > 19) {
-      return { taskNumber: null, topic: null, error: "Номер задания должен быть от 1 до 19" };
+    if (!Number.isInteger(n) || n < 1 || n > 20) {
+      return { taskNumber: null, topic: null, error: "Номер задания должен быть от 1 до 20" };
     }
-    return { taskNumber: n, topic: null, error: null };
+    taskNumber = n;
   }
   if (hasTopic) {
-    const topic = String(rawTopic).trim();
-    if (!MATERIAL_TOPICS.includes(topic as any)) {
+    const t = String(rawTopic).trim();
+    if (!MATERIAL_TOPICS.includes(t as any)) {
       return { taskNumber: null, topic: null, error: "Неизвестная тема" };
     }
-    return { taskNumber: null, topic, error: null };
+    topic = t;
   }
-  return { taskNumber: null, topic: null, error: null };
+  // Материал можно привязать и к номеру задания, и к теме одновременно —
+  // раньше это было запрещено, но на практике нужно и то, и другое сразу
+  // (например, файл относится и к заданию №3, и к теме "Стереометрия").
+  return { taskNumber, topic, error: null };
 }
 
 app.post("/api/materials", (req: AuthedRequest, res) => {

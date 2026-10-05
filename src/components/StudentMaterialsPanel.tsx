@@ -30,10 +30,11 @@ function decodeTag(value: TagValue): { taskNumber: number | ""; topic: string } 
   if (value.startsWith("topic:")) return { taskNumber: "", topic: value.slice(6) };
   return { taskNumber: "", topic: "" };
 }
-function tagLabel(m: Material): string {
-  if (m.taskNumber) return `№${m.taskNumber}`;
-  if (m.topic) return m.topic;
-  return "";
+function tagLabels(m: Material): string[] {
+  const labels: string[] = [];
+  if (m.taskNumber) labels.push(`№${m.taskNumber}`);
+  if (m.topic) labels.push(m.topic);
+  return labels;
 }
 
 function formatSize(bytes: number): string {
@@ -173,11 +174,11 @@ export const StudentMaterialsPanel: React.FC = () => {
             <div className="min-w-0">
               <div className="text-sm font-semibold text-slate-800 truncate">
                 {m.title}
-                {tagLabel(m) && (
-                  <span className="ml-1.5 px-1.5 py-0.5 bg-indigo-50 text-indigo-700 text-[9px] font-bold rounded uppercase align-middle">
-                    {tagLabel(m)}
+                {tagLabels(m).map((label) => (
+                  <span key={label} className="ml-1.5 px-1.5 py-0.5 bg-indigo-50 text-indigo-700 text-[9px] font-bold rounded uppercase align-middle">
+                    {label}
                   </span>
-                )}
+                ))}
               </div>
               <div className="text-[11px] text-slate-400">
                 {formatSize(m.size)} · загружено {formatDate(m.uploadedAt)}
